@@ -1,0 +1,15 @@
+llm:
+  api_url: "http://your-internal-api/v1/chat/completions"
+  api_key: "your-api-key"
+  model: "your-model-name"
+  temperature: 0.3
+  max_tokens: 16384
+
+runner:
+  base_image: "openeuler:24.03-lts-sp1"
+  test_image: "oetest:latest"
+  max_rounds: 20
+
+logging:
+  level: "INFO"
+  dir: "logs"

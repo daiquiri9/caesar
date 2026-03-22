@@ -1,0 +1,272 @@
+"""主控制器（Orchestrator）
+
+调度 4 个 Agent 的循环协作：
+  analyzer(一次) → [designer → reviewer → runner]（循环直到全部通过或达到最大轮次）
+
+管理状态和日志。
+"""
+
+import json
+import logging
+import os
+from datetime import datetime
+
+from llm_client import LLMClient
+from agents.analyzer import AnalyzerAgent
+from agents.designer import DesignerAgent
+from agents.reviewer import ReviewerAgent
+from agents.runner import RunnerAgent
+from utils.report import (
+    format_report_text,
+    generate_coverage_report,
+    generate_run_report,
+    save_report,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class Orchestrator:
+    """Agent 循环调度器"""
+
+    def __init__(self, project_path: str, config: dict):
+        self.project_path = os.path.abspath(project_path)
+        self.project_name = os.path.basename(self.project_path)
+        self.config = config
+        self.max_rounds = config.get("runner", {}).get("max_rounds", 20)
+
+        # 输出目录: 在项目同级创建 [proj]_test/
+        parent_dir = os.path.dirname(self.project_path)
+        self.output_dir = os.path.join(parent_dir, f"{self.project_name}_test")
+
+        # 状态文件
+        self.state_file = os.path.join(self.output_dir, "state.json")
+
+        # 初始化 LLM 客户端
+        self.llm = LLMClient(config)
+
+        # 初始化 Agents
+        # prompts 目录在 ctest 工具自身目录下
+        tool_dir = os.path.dirname(os.path.abspath(__file__))
+        prompts_dir = os.path.join(tool_dir, "prompts")
+        dockerfile_path = os.path.join(tool_dir, "Dockerfile.oetest")
+
+        self.analyzer = AnalyzerAgent(self.llm, prompts_dir)
+        self.designer = DesignerAgent(self.llm, prompts_dir)
+        self.reviewer = ReviewerAgent(self.llm, prompts_dir)
+        self.runner = RunnerAgent(self.llm, config, dockerfile_path)
+
+    def run(self) -> bool:
+        """执行完整的测试生成流程
+
+        Returns:
+            是否所有测试全部通过
+        """
+        logger.info("=" * 60)
+        logger.info(f"ctest-gen 启动")
+        logger.info(f"项目: {self.project_name}")
+        logger.info(f"源码: {self.project_path}")
+        logger.info(f"输出: {self.output_dir}")
+        logger.info(f"最大轮次: {self.max_rounds}")
+        logger.info("=" * 60)
+
+        os.makedirs(self.output_dir, exist_ok=True)
+
+        # 尝试恢复状态
+        state = self._load_state()
+        start_round = state.get("current_round", 0)
+        interfaces = state.get("interfaces")
+
+        # === 阶段 1: Analyzer（仅执行一次）===
+        if interfaces is None:
+            logger.info("")
+            logger.info("=" * 40)
+            logger.info("阶段 1: 接口分析 (Analyzer)")
+            logger.info("=" * 40)
+
+            interfaces = self.analyzer.run(self.project_path, self.output_dir)
+            interface_count = len(interfaces.get("interfaces", []))
+
+            if interface_count == 0:
+                logger.error("未提取到任何接口，无法继续")
+                return False
+
+            logger.info(f"提取到 {interface_count} 个接口")
+            self._save_state({"interfaces": interfaces, "current_round": 0})
+
+        # === 阶段 2: 循环 designer → reviewer → runner ===
+        feedback = state.get("feedback")
+        all_test_files = state.get("test_files", [])
+
+        for round_num in range(start_round + 1, self.max_rounds + 1):
+            logger.info("")
+            logger.info("=" * 40)
+            logger.info(f"=== 第 {round_num}/{self.max_rounds} 轮 ===")
+            logger.info("=" * 40)
+
+            # --- Designer ---
+            logger.info("")
+            logger.info("-" * 30)
+            logger.info("Designer: 生成/修复测试用例")
+            logger.info("-" * 30)
+
+            test_files = self.designer.run(
+                interfaces, self.output_dir, feedback=feedback
+            )
+
+            # 合并测试文件列表（去重）
+            existing_names = {f["filename"] for f in all_test_files}
+            for tf in test_files:
+                if tf["filename"] not in existing_names:
+                    all_test_files.append(tf)
+                else:
+                    # 更新已有文件信息
+                    for i, existing in enumerate(all_test_files):
+                        if existing["filename"] == tf["filename"]:
+                            all_test_files[i] = tf
+                            break
+
+            # --- Reviewer ---
+            logger.info("")
+            logger.info("-" * 30)
+            logger.info("Reviewer: 审查测试用例")
+            logger.info("-" * 30)
+
+            review_result = self.reviewer.run(interfaces, self.output_dir)
+
+            if review_result["status"] == "fail":
+                issues = review_result.get("issues", [])
+                high_medium = [
+                    i for i in issues
+                    if i.get("severity", "medium") in ("high", "medium")
+                ]
+                logger.warning(
+                    f"Reviewer 发现 {len(high_medium)} 个严重问题，交回 Designer 修复"
+                )
+                feedback = high_medium
+                self._save_state({
+                    "interfaces": interfaces,
+                    "current_round": round_num,
+                    "feedback": feedback,
+                    "test_files": all_test_files,
+                    "phase": "review_failed",
+                })
+                continue
+
+            logger.info("Reviewer 审查通过")
+
+            # --- Runner ---
+            logger.info("")
+            logger.info("-" * 30)
+            logger.info("Runner: 编译并执行测试")
+            logger.info("-" * 30)
+
+            try:
+                run_result = self.runner.run(self.output_dir, all_test_files)
+            except RuntimeError as e:
+                logger.error(f"Runner 执行失败: {e}")
+                self._save_state({
+                    "interfaces": interfaces,
+                    "current_round": round_num,
+                    "feedback": [{"type": "runtime_error", "detail": str(e), "severity": "high"}],
+                    "test_files": all_test_files,
+                    "phase": "runner_error",
+                })
+                feedback = [{"type": "runtime_error", "detail": str(e), "severity": "high"}]
+                continue
+
+            if run_result["status"] == "fail":
+                failures = run_result.get("failures", [])
+                logger.warning(
+                    f"Runner: {run_result['failed']}/{run_result['total']} 个测试失败，"
+                    f"交回 Designer 修复"
+                )
+                feedback = failures
+                self._save_state({
+                    "interfaces": interfaces,
+                    "current_round": round_num,
+                    "feedback": feedback,
+                    "test_files": all_test_files,
+                    "phase": "runner_failed",
+                })
+                continue
+
+            # === 全部通过 ===
+            logger.info("")
+            logger.info("=" * 60)
+            logger.info("🎉 所有测试通过!")
+            logger.info("=" * 60)
+
+            # 生成最终报告
+            self._generate_final_report(interfaces, all_test_files, run_result)
+
+            self._save_state({
+                "interfaces": interfaces,
+                "current_round": round_num,
+                "test_files": all_test_files,
+                "phase": "completed",
+                "completed_at": datetime.now().isoformat(),
+            })
+
+            return True
+
+        # 达到最大轮次
+        logger.error("")
+        logger.error("=" * 60)
+        logger.error(f"达到最大轮次 ({self.max_rounds})，仍有测试未通过")
+        logger.error("请手动检查问题并调整")
+        logger.error("=" * 60)
+
+        self._generate_final_report(interfaces, all_test_files, None)
+        self._save_state({
+            "interfaces": interfaces,
+            "current_round": self.max_rounds,
+            "test_files": all_test_files,
+            "feedback": feedback,
+            "phase": "max_rounds_reached",
+        })
+
+        return False
+
+    def _generate_final_report(
+        self, interfaces: dict, test_files: list[dict], run_result: dict | None
+    ):
+        """生成最终报告"""
+        test_filenames = [f["filename"] for f in test_files]
+
+        coverage = generate_coverage_report(interfaces, test_filenames)
+        run_report = generate_run_report(run_result.get("results", [])) if run_result else None
+
+        report_text = format_report_text(coverage, run_report)
+        logger.info(f"\n{report_text}")
+
+        # 保存报告
+        final_report = {"coverage": coverage, "run": run_report}
+        save_report(final_report, os.path.join(self.output_dir, "final_report.json"))
+
+        # 保存文本报告
+        report_text_path = os.path.join(self.output_dir, "final_report.txt")
+        with open(report_text_path, "w", encoding="utf-8") as f:
+            f.write(report_text)
+        logger.info(f"最终报告已保存: {report_text_path}")
+
+    def _load_state(self) -> dict:
+        """加载上次运行状态（支持断点续跑）"""
+        if os.path.isfile(self.state_file):
+            try:
+                with open(self.state_file, "r", encoding="utf-8") as f:
+                    state = json.load(f)
+                logger.info(
+                    f"恢复上次状态: 第 {state.get('current_round', 0)} 轮, "
+                    f"阶段: {state.get('phase', 'unknown')}"
+                )
+                return state
+            except Exception as e:
+                logger.warning(f"状态文件加载失败，将从头开始: {e}")
+        return {}
+
+    def _save_state(self, state: dict):
+        """保存当前运行状态"""
+        os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
+        with open(self.state_file, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)

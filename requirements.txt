@@ -1,0 +1,5 @@
+requests
+pyyaml
+docker
+tree-sitter==0.24.0
+tree-sitter-c==0.23.5
