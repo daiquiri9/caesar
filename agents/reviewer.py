@@ -64,7 +64,7 @@ class ReviewerAgent:
 
         # 判断是否通过
         # 只有 syntax_error 和 high severity 的 coverage_gap 才阻塞
-        blocking_types = {"syntax_error", "missing_main", "forbidden_dependency"}
+        blocking_types = {"syntax_error", "missing_main", "forbidden_dependency", "logic_error"}
         blocking = [
             i for i in all_issues
             if i.get("type") in blocking_types
