@@ -194,6 +194,18 @@ class ReviewerAgent:
                         "suggestion": "使用内置的 TEST_ASSERT 宏替代外部测试框架",
                     }
 
+            # 检查是否使用了共享测试库
+            if '#include "../lib/lib_test.h"' not in content:
+                # 检查是否自己定义了 TEST_ASSERT（造轮子）
+                if "#define TEST_ASSERT" in content or "#define TEST_START" in content:
+                    return {
+                        "type": "missing_shared_lib",
+                        "severity": "high",
+                        "file": filename,
+                        "detail": "未使用共享测试库，自行定义了测试宏",
+                        "suggestion": '删除自定义的测试宏，改为 #include "../lib/lib_test.h"，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏',
+                    }
+
         except Exception as e:
             logger.warning(f"C 基本检查失败 {filename}: {e}")
 
