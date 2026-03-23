@@ -106,7 +106,7 @@ class LLMClient:
             except requests.exceptions.RequestException as e:
                 logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
                 if attempt < self.max_retries:
-                    time.sleep(10)
+                    time.sleep(self.retry_delay * attempt)
                 else:
                     raise RuntimeError(f"LLM 请求在 {self.max_retries} 次重试后仍然失败: {e}")
 
