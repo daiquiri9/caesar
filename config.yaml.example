@@ -3,7 +3,7 @@ llm:
   api_key: "your-api-key"
   model: "your-model-name"
   temperature: 0.3
-  max_tokens: 16384
+  max_tokens: 32768
 
 designer:
   concurrency: 3  # 并发 LLM 调用数，1=串行

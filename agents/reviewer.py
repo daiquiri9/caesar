@@ -63,22 +63,28 @@ class ReviewerAgent:
         logger.info(f"[Reviewer] 代码检查: {len(code_issues)} 个问题")
 
         # 判断是否通过
-        high_medium = [
+        # 只有 syntax_error 和 high severity 的 coverage_gap 才阻塞
+        blocking_types = {"syntax_error", "missing_main", "forbidden_dependency"}
+        blocking = [
             i for i in all_issues
-            if i.get("severity", "medium") in ("high", "medium")
+            if i.get("type") in blocking_types
+            or (i.get("type") == "coverage_gap" and i.get("severity") == "high")
         ]
-        status = "pass" if len(high_medium) == 0 else "fail"
+        warnings = [i for i in all_issues if i not in blocking]
+        status = "pass" if len(blocking) == 0 else "fail"
 
         result = {
             "status": status,
             "total_issues": len(all_issues),
-            "high_medium_issues": len(high_medium),
-            "issues": all_issues,
+            "blocking_issues": len(blocking),
+            "warning_issues": len(warnings),
+            "issues": blocking,  # 只把阻塞性问题交给 Designer 修复
+            "warnings": warnings,  # 警告类问题记录但不阻塞
         }
 
         logger.info(
             f"[Reviewer] 审查完成: {status.upper()} "
-            f"(总问题 {len(all_issues)}, 严重问题 {len(high_medium)})"
+            f"(总问题 {len(all_issues)}, 阻塞 {len(blocking)}, 警告 {len(warnings)})"
         )
 
         # 保存审查报告

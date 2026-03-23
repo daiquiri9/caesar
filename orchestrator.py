@@ -149,15 +149,13 @@ class Orchestrator:
             review_result = self.reviewer.run(interfaces, self.output_dir)
 
             if review_result["status"] == "fail":
-                issues = review_result.get("issues", [])
-                high_medium = [
-                    i for i in issues
-                    if i.get("severity", "medium") in ("high", "medium")
-                ]
+                blocking = review_result.get("issues", [])
+                warnings = review_result.get("warnings", [])
                 logger.warning(
-                    f"Reviewer 发现 {len(high_medium)} 个严重问题，交回 Designer 修复"
+                    f"Reviewer 发现 {len(blocking)} 个阻塞问题 "
+                    f"({len(warnings)} 个警告)，交回 Designer 修复"
                 )
-                feedback = high_medium
+                feedback = blocking
                 self._save_state({
                     "interfaces": interfaces,
                     "current_round": round_num,

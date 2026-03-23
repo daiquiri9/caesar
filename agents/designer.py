@@ -136,6 +136,15 @@ class DesignerAgent:
 
         return all_written
 
+    @staticmethod
+    def _sanitize_name(name: str) -> str:
+        """将接口名转换为合法的文件名片段"""
+        import re
+        # 替换 / . 空格等为下划线，去掉连续下划线
+        s = re.sub(r'[^a-zA-Z0-9_]', '_', name)
+        s = re.sub(r'_+', '_', s).strip('_').lower()
+        return s or "unknown"
+
     def _generate_one(
         self,
         project_name: str,
@@ -145,6 +154,8 @@ class DesignerAgent:
     ) -> list[dict]:
         """为单个接口的单个类型生成测试用例（1 次 LLM 调用）"""
         iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
+        iface_name = interface.get("name", "unknown")
+        safe_name = self._sanitize_name(iface_name)
         cat_desc = {"fun": "功能测试", "abn": "可靠性/异常测试", "sec": "安全性测试"}
 
         user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
@@ -166,16 +177,16 @@ class DesignerAgent:
    }} while(0)
    ```
 5. Shell 脚本第一行为 #!/bin/bash，使用 set -e
-6. 用例编号格式: test_{project_name}_{category}.NNN
+6. 用例编号格式: test_{safe_name}_{category}.NNN（用接口名命名，方便追溯）
 
 请返回以下 JSON 格式:
 ```json
 {{
   "test_cases": [
     {{
-      "id": "test_{project_name}_{category}.001",
+      "id": "test_{safe_name}_{category}.001",
       "category": "{category}",
-      "interface": "接口名",
+      "interface": "{iface_name}",
       "description": "简短描述",
       "code_type": "sh 或 c",
       "text_content": "markdown 格式的文本用例",
