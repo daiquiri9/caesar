@@ -139,18 +139,22 @@ class DesignerAgent:
         return all_written
 
     def _deploy_libs(self, output_dir: str):
-        """将公共测试库文件复制到输出目录"""
+        """将公共测试库文件部署到共享目录 workspace/lib/"""
+        # 共享 lib 目录在 output_dir 的同级
+        lib_dir = os.path.join(os.path.dirname(output_dir), "lib")
+        os.makedirs(lib_dir, exist_ok=True)
+
         templates_dir = os.path.join(
             os.path.dirname(os.path.dirname(__file__)), "templates"
         )
         for lib_file in ("lib_test.h", "lib_test.sh"):
             src = os.path.join(templates_dir, lib_file)
-            dst = os.path.join(output_dir, lib_file)
+            dst = os.path.join(lib_dir, lib_file)
             if os.path.exists(src):
                 shutil.copy2(src, dst)
                 if lib_file.endswith(".sh"):
                     os.chmod(dst, 0o755)
-        logger.info(f"[Designer] 公共测试库已部署到 {output_dir}")
+        logger.info(f"[Designer] 公共测试库已部署到 {lib_dir}")
 
     @staticmethod
     def _sanitize_name(name: str) -> str:
@@ -185,8 +189,8 @@ class DesignerAgent:
 1. 只生成 1 个 {category} 类型的测试用例（包含多个测试点）
 2. CLI 相关测试优先使用 shell 脚本 (.sh)
 3. API/库函数测试使用 C 代码 (.c)
-4. C 代码必须 `#include "lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
-5. Shell 脚本必须 `source "$(dirname "$0")/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数，不要自己定义这些函数
+4. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
+5. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数，不要自己定义这些函数
 6. 用例编号格式: test_{safe_name}_{category}.NNN（用接口名命名，方便追溯）
 
 请返回以下 JSON 格式:
