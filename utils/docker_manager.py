@@ -119,10 +119,13 @@ class DockerManager:
         import time
 
         abs_test_dir = os.path.abspath(test_dir)
+        # 挂载 test_dir 的父目录（workspace/），使 ../lib/ 可见
+        workspace_dir = os.path.dirname(abs_test_dir)
+        test_basename = os.path.basename(abs_test_dir)
         docker_cmd = [
             "docker", "run", "--rm",
-            "-v", f"{abs_test_dir}:/tests",
-            "-w", "/tests",
+            "-v", f"{workspace_dir}:/workspace",
+            "-w", f"/workspace/{test_basename}",
             self.test_image,
             "bash", "-c", command,
         ]
