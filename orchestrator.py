@@ -110,9 +110,22 @@ class Orchestrator:
             logger.info("Designer: 生成/修复测试用例")
             logger.info("-" * 30)
 
-            test_files = self.designer.run(
-                interfaces, self.output_dir, feedback=feedback
-            )
+            try:
+                test_files = self.designer.run(
+                    interfaces, self.output_dir, feedback=feedback
+                )
+            except Exception as e:
+                logger.error(f"Designer 异常: {e}")
+                logger.info("将在下一轮重试...")
+                feedback = [{"type": "designer_error", "detail": str(e), "severity": "high"}]
+                self._save_state({
+                    "interfaces": interfaces,
+                    "current_round": round_num,
+                    "feedback": feedback,
+                    "test_files": all_test_files,
+                    "phase": "designer_error",
+                })
+                continue
 
             # 合并测试文件列表（去重）
             existing_names = {f["filename"] for f in all_test_files}

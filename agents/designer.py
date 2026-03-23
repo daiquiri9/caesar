@@ -2,6 +2,10 @@
 
 基于接口清单生成全量测试用例（fun/abn/sec）。
 生成文本用例 (.md) 和自动化用例 (.c/.sh)，一一对应。
+
+策略：
+  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型(fun/abn/sec)
+  - 避免单次返回大 JSON 被 max_tokens 截断
 """
 
 import json
@@ -11,9 +15,6 @@ import os
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
-
-# 每次调用 LLM 处理的接口数量上限
-INTERFACES_PER_BATCH = 5
 
 
 class DesignerAgent:
@@ -50,63 +51,100 @@ class DesignerAgent:
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
 
         os.makedirs(output_dir, exist_ok=True)
-        all_test_cases = []
 
         if feedback:
-            # 修复模式：只重新生成有问题的用例
+            # 修复模式：根据反馈修复有问题的用例
             logger.info(f"[Designer] 修复模式，{len(feedback)} 个问题需要修正")
-            test_cases = self._fix_test_cases(
+            written_files = self._fix_test_cases(
                 project_name, interfaces, feedback, output_dir
             )
-            all_test_cases.extend(test_cases)
         else:
-            # 全量生成模式：按批次处理接口
-            batches = self._batch_interfaces(interface_list)
-            logger.info(f"[Designer] 全量生成，{len(interface_list)} 个接口，{len(batches)} 批")
-
-            for batch_idx, batch in enumerate(batches):
-                logger.info(
-                    f"[Designer] 处理批次 {batch_idx + 1}/{len(batches)} "
-                    f"({len(batch)} 个接口)"
-                )
-                test_cases = self._generate_batch(project_name, batch, output_dir)
-                all_test_cases.extend(test_cases)
-
-        # 写入文件
-        written_files = self._write_test_files(all_test_cases, output_dir)
+            # 全量生成模式：逐接口、逐类型生成
+            written_files = self._generate_all(
+                project_name, interface_list, output_dir
+            )
 
         logger.info(f"[Designer] 生成完成，共 {len(written_files)} 个测试文件")
         return written_files
 
-    def _batch_interfaces(self, interfaces: list) -> list[list]:
-        """将接口列表分批"""
-        batches = []
-        for i in range(0, len(interfaces), INTERFACES_PER_BATCH):
-            batches.append(interfaces[i : i + INTERFACES_PER_BATCH])
-        return batches
-
-    def _generate_batch(
+    def _generate_all(
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:
-        """为一批接口生成测试用例"""
-        interfaces_text = json.dumps(interfaces, ensure_ascii=False, indent=2)
+        """逐接口、逐类型生成所有测试用例"""
+        categories = ["fun", "abn", "sec"]
+        all_written = []
+        total = len(interfaces) * len(categories)
+        done = 0
 
-        user_message = f"""请为以下接口生成测试用例。项目名: {project_name}
+        for iface in interfaces:
+            iface_name = iface.get("name", "unknown")
+            for cat in categories:
+                done += 1
+                logger.info(
+                    f"[Designer] [{done}/{total}] 接口={iface_name} 类型={cat}"
+                )
+                try:
+                    written = self._generate_one(
+                        project_name, iface, cat, output_dir
+                    )
+                    all_written.extend(written)
+                except Exception as e:
+                    logger.error(
+                        f"[Designer] 生成失败: {iface_name}/{cat}: {e}"
+                    )
+                    # 跳过失败的，继续其他的
+                    continue
 
-## 接口列表
+        return all_written
 
-{interfaces_text}
+    def _generate_one(
+        self,
+        project_name: str,
+        interface: dict,
+        category: str,
+        output_dir: str,
+    ) -> list[dict]:
+        """为单个接口的单个类型生成测试用例（1 次 LLM 调用）"""
+        iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
+        cat_desc = {"fun": "功能测试", "abn": "可靠性/异常测试", "sec": "安全性测试"}
+
+        user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
+
+## 接口信息
+
+{iface_text}
 
 ## 要求
 
-1. 每个接口必须生成 fun、abn、sec 三类用例（各至少 1 个）
+1. 生成 1~3 个 {category} 类型的测试用例
 2. CLI 相关测试优先使用 shell 脚本 (.sh)
 3. API/库函数测试使用 C 代码 (.c)
-4. 必须使用 prompt 中定义的自定义测试框架，不要使用任何第三方测试框架
-5. 用例编号格式: test_{project_name}_[fun|abn|sec].NNN
-6. 每个用例必须包含 text_content（md 格式）和 code_content（c 或 sh）
+4. C 代码必须使用以下自定义测试宏，不要使用任何第三方测试框架:
+   ```c
+   #define TEST_ASSERT(cond, msg) do {{ \\
+       if (!(cond)) {{ fprintf(stderr, "FAIL: %s\\n", msg); return 1; }} \\
+       else {{ printf("PASS: %s\\n", msg); }} \\
+   }} while(0)
+   ```
+5. Shell 脚本第一行为 #!/bin/bash，使用 set -e
+6. 用例编号格式: test_{project_name}_{category}.NNN
 
-请返回 JSON 格式的测试用例列表。
+请返回以下 JSON 格式:
+```json
+{{
+  "test_cases": [
+    {{
+      "id": "test_{project_name}_{category}.001",
+      "category": "{category}",
+      "interface": "接口名",
+      "description": "简短描述",
+      "code_type": "sh 或 c",
+      "text_content": "markdown 格式的文本用例",
+      "code_content": "完整的可执行代码"
+    }}
+  ]
+}}
+```
 """
         messages = [
             {"role": "system", "content": self._system_prompt},
@@ -114,7 +152,10 @@ class DesignerAgent:
         ]
 
         result = self.llm.chat_json(messages)
-        return result.get("test_cases", [])
+        test_cases = result.get("test_cases", [])
+
+        # 立即写入文件（避免大量数据堆积在内存）
+        return self._write_test_files(test_cases, output_dir)
 
     def _fix_test_cases(
         self,
@@ -123,57 +164,85 @@ class DesignerAgent:
         feedback: list[dict],
         output_dir: str,
     ) -> list[dict]:
-        """根据反馈修复测试用例"""
-        # 读取需要修复的文件现有内容
-        files_to_fix = set()
+        """根据反馈修复测试用例，每个文件单独修复"""
+        # 按文件分组
+        files_to_fix: dict[str, list[dict]] = {}
+        generic_issues = []
         for issue in feedback:
             filename = issue.get("file", issue.get("filename", ""))
             if filename:
-                files_to_fix.add(filename)
+                files_to_fix.setdefault(filename, []).append(issue)
+            else:
+                generic_issues.append(issue)
 
-        existing_content = {}
-        for filename in files_to_fix:
+        all_written = []
+
+        # 逐文件修复
+        for filename, issues in files_to_fix.items():
+            logger.info(f"[Designer] 修复文件: {filename} ({len(issues)} 个问题)")
             filepath = os.path.join(output_dir, filename)
+            existing = ""
             if os.path.isfile(filepath):
                 with open(filepath, "r", encoding="utf-8") as f:
-                    existing_content[filename] = f.read()
+                    existing = f.read()
 
-        feedback_text = json.dumps(feedback, ensure_ascii=False, indent=2)
-        existing_text = json.dumps(existing_content, ensure_ascii=False, indent=2)
-        interfaces_text = json.dumps(
-            interfaces.get("interfaces", [])[:10], ensure_ascii=False, indent=2
-        )
+            issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
 
-        user_message = f"""以下测试用例有问题，需要修复。项目名: {project_name}
+            user_message = f"""请修复以下测试用例。项目名: {project_name}
 
-## 问题反馈
+## 文件名
+{filename}
 
-{feedback_text}
+## 问题
+{issues_text}
 
-## 现有文件内容
-
-{existing_text}
-
-## 接口参考
-
-{interfaces_text}
+## 现有代码
+```
+{existing}
+```
 
 ## 要求
+1. 修复所有指出的问题
+2. 返回修复后的完整代码
+3. 必须使用自定义 TEST_ASSERT 宏，不使用任何第三方测试框架
 
-1. 只修复有问题的用例，保持其他用例不变
-2. 返回修复后的完整用例内容
-3. 必须使用自定义测试框架，不要使用任何第三方测试框架
-4. 确保修复后能编译通过并正确执行
-
-请返回 JSON 格式的修复后测试用例列表。
+返回 JSON:
+```json
+{{
+  "test_cases": [
+    {{
+      "id": "用例ID",
+      "category": "fun/abn/sec",
+      "interface": "接口名",
+      "description": "修改说明",
+      "code_type": "c 或 sh",
+      "text_content": "修复后的 md 内容（如有）",
+      "code_content": "修复后的完整代码"
+    }}
+  ]
+}}
+```
 """
-        messages = [
-            {"role": "system", "content": self._system_prompt},
-            {"role": "user", "content": user_message},
-        ]
+            messages = [
+                {"role": "system", "content": self._system_prompt},
+                {"role": "user", "content": user_message},
+            ]
 
-        result = self.llm.chat_json(messages)
-        return result.get("test_cases", [])
+            try:
+                result = self.llm.chat_json(messages)
+                test_cases = result.get("test_cases", [])
+                written = self._write_test_files(test_cases, output_dir)
+                all_written.extend(written)
+            except Exception as e:
+                logger.error(f"[Designer] 修复 {filename} 失败: {e}")
+
+        # 处理通用问题（无特定文件的反馈）
+        if generic_issues and not files_to_fix:
+            logger.info(f"[Designer] 处理 {len(generic_issues)} 个通用问题，全量重新生成")
+            interface_list = interfaces.get("interfaces", [])
+            return self._generate_all(project_name, interface_list, output_dir)
+
+        return all_written
 
     def _write_test_files(self, test_cases: list[dict], output_dir: str) -> list[dict]:
         """将测试用例写入文件
@@ -192,7 +261,6 @@ class DesignerAgent:
             code_content = tc.get("code_content", "")
 
             if not tc_id:
-                # 自动生成 ID
                 counters[category] = counters.get(category, 0) + 1
                 tc_id = f"test_unknown_{category}.{counters[category]:03d}"
 
@@ -211,7 +279,6 @@ class DesignerAgent:
             if code_content:
                 with open(code_path, "w", encoding="utf-8") as f:
                     f.write(code_content)
-                # 给 shell 脚本加执行权限
                 if code_type == "sh":
                     os.chmod(code_path, 0o755)
                 written.append({
@@ -220,5 +287,6 @@ class DesignerAgent:
                     "dependencies": tc.get("dependencies", []),
                 })
 
-        logger.info(f"[Designer] 写入 {len(written)} 个文件到 {output_dir}")
+        if written:
+            logger.info(f"[Designer] 写入 {len(written)} 个文件到 {output_dir}")
         return written

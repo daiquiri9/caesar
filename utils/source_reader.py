@@ -21,14 +21,16 @@ MAX_LINES_PER_FILE = 800
 # tree-sitter 初始化（延迟加载）
 _ts_parser = None
 _ts_c_language = None
+_ts_init_attempted = False
 
 
 def _init_tree_sitter():
     """延迟初始化 tree-sitter C 解析器"""
-    global _ts_parser, _ts_c_language
-    if _ts_parser is not None:
+    global _ts_parser, _ts_c_language, _ts_init_attempted
+    if _ts_init_attempted:
         return
 
+    _ts_init_attempted = True
     try:
         import tree_sitter_c as tsc
         from tree_sitter import Language, Parser
@@ -40,6 +42,7 @@ def _init_tree_sitter():
         logger.warning(f"tree-sitter 未安装，将仅使用文本分析: {e}")
     except Exception as e:
         logger.warning(f"tree-sitter 初始化失败，将仅使用文本分析: {e}")
+
 
 
 def read_project(project_path: str) -> dict:

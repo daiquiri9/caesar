@@ -243,7 +243,11 @@ class ReviewerAgent:
             ]
 
             result = self.llm.chat_json(messages)
-            all_issues.extend(result.get("issues", []))
+            # LLM 可能返回 {"issues": [...]} 或直接返回 [...]
+            if isinstance(result, list):
+                all_issues.extend(result)
+            elif isinstance(result, dict):
+                all_issues.extend(result.get("issues", []))
 
         return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 

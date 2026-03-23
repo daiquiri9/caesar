@@ -95,6 +95,11 @@ class LLMClient:
                 if not content:
                     raise ValueError("LLM 返回空 content")
 
+                # 检查是否被截断
+                finish_reason = choices[0].get("finish_reason", "")
+                if finish_reason == "length":
+                    logger.warning("LLM 输出被截断 (达到 max_tokens 限制)")
+
                 return content
 
             except requests.exceptions.RequestException as e:
@@ -132,22 +137,80 @@ class LLMClient:
         try:
             return json.loads(text)
         except json.JSONDecodeError:
-            # 尝试找到第一个 { 和最后一个 } 之间的内容
-            start = text.find("{")
-            end = text.rfind("}")
-            if start != -1 and end != -1 and end > start:
-                try:
-                    return json.loads(text[start : end + 1])
-                except json.JSONDecodeError:
-                    pass
+            pass
 
-            # 尝试找到第一个 [ 和最后一个 ] 之间的内容
-            start = text.find("[")
-            end = text.rfind("]")
-            if start != -1 and end != -1 and end > start:
-                try:
-                    return {"items": json.loads(text[start : end + 1])}
-                except json.JSONDecodeError:
-                    pass
+        # 尝试找到第一个 { 和最后一个 } 之间的内容
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except json.JSONDecodeError:
+                pass
 
-            raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{content[:500]}")
+        # 尝试找到第一个 [ 和最后一个 ] 之间的内容
+        start = text.find("[")
+        end = text.rfind("]")
+        if start != -1 and end != -1 and end > start:
+            try:
+                return {"items": json.loads(text[start : end + 1])}
+            except json.JSONDecodeError:
+                pass
+
+        # 最后尝试修复被截断的 JSON（max_tokens 截断场景）
+        logger.warning("尝试修复截断的 JSON...")
+        repaired = self._repair_truncated_json(text)
+        # 截断点可能在数组元素中间，去掉最后一个不完整的元素
+        import re
+        repaired = re.sub(r',\s*\{[^}]*$', '', repaired)  # 去掉末尾不完整的 {...
+        repaired = self._repair_truncated_json(repaired)   # 再次闭合括号
+        try:
+            result = json.loads(repaired)
+            logger.info("截断 JSON 修复成功")
+            return result
+        except json.JSONDecodeError:
+            pass
+
+        raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{content[:500]}")
+
+    @staticmethod
+    def _repair_truncated_json(text: str) -> str:
+        """尝试修复被截断的 JSON（关闭未闭合的括号）"""
+        # 统计未闭合的括号
+        stack = []
+        in_string = False
+        escape_next = False
+
+        for ch in text:
+            if escape_next:
+                escape_next = False
+                continue
+            if ch == '\\':
+                escape_next = True
+                continue
+            if ch == '"' and not escape_next:
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if ch in ('{', '['):
+                stack.append(ch)
+            elif ch == '}' and stack and stack[-1] == '{':
+                stack.pop()
+            elif ch == ']' and stack and stack[-1] == '[':
+                stack.pop()
+
+        # 如果在字符串中被截断，先关闭字符串
+        repair = text.rstrip()
+        if in_string:
+            repair += '"'
+
+        # 关闭所有未闭合的括号
+        while stack:
+            bracket = stack.pop()
+            if bracket == '{':
+                repair += '}'
+            elif bracket == '[':
+                repair += ']'
+
+        return repair
