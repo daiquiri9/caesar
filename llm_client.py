@@ -97,10 +97,11 @@ class LLMClient:
 
                 # 检查是否被截断
                 finish_reason = choices[0].get("finish_reason", "")
-                if finish_reason == "length":
+                was_truncated = finish_reason == "length"
+                if was_truncated:
                     logger.warning("LLM 输出被截断 (达到 max_tokens 限制)")
 
-                return content
+                return content, was_truncated
 
             except requests.exceptions.RequestException as e:
                 logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
@@ -120,9 +121,9 @@ class LLMClient:
         """发送消息并期望 JSON 格式回复
 
         Returns:
-            解析后的 dict
+            解析后的 dict，如果被截断会包含 _truncated=True
         """
-        content = self.chat(messages, expect_json=True, **kwargs)
+        content, was_truncated = self.chat(messages, expect_json=True, **kwargs)
 
         # 尝试从回复中提取 JSON
         # LLM 可能返回 ```json ... ``` 包裹的内容
@@ -135,7 +136,10 @@ class LLMClient:
             text = "\n".join(lines)
 
         try:
-            return json.loads(text)
+            result = json.loads(text)
+            if was_truncated and isinstance(result, dict):
+                result["_truncated"] = True
+            return result
         except json.JSONDecodeError:
             pass
 
@@ -144,7 +148,10 @@ class LLMClient:
         end = text.rfind("}")
         if start != -1 and end != -1 and end > start:
             try:
-                return json.loads(text[start : end + 1])
+                result = json.loads(text[start : end + 1])
+                if was_truncated and isinstance(result, dict):
+                    result["_truncated"] = True
+                return result
             except json.JSONDecodeError:
                 pass
 
@@ -167,6 +174,8 @@ class LLMClient:
         try:
             result = json.loads(repaired)
             logger.info("截断 JSON 修复成功")
+            if isinstance(result, dict):
+                result["_truncated"] = True
             return result
         except json.JSONDecodeError:
             pass
