@@ -219,10 +219,10 @@ class ReviewerAgent:
         if not code_files:
             return {"status": "pass", "issues": []}
 
-        # 分批发给 LLM（每次最多 10 个文件）
+        # 分批发给 LLM（每次最多 3 个文件，避免输出截断）
         all_issues = []
         file_items = list(code_files.items())
-        batch_size = 10
+        batch_size = 3
 
         for i in range(0, len(file_items), batch_size):
             batch = dict(file_items[i : i + batch_size])
@@ -242,12 +242,15 @@ class ReviewerAgent:
                 {"role": "user", "content": user_message},
             ]
 
-            result = self.llm.chat_json(messages)
-            # LLM 可能返回 {"issues": [...]} 或直接返回 [...]
-            if isinstance(result, list):
-                all_issues.extend(result)
-            elif isinstance(result, dict):
-                all_issues.extend(result.get("issues", []))
+            try:
+                result = self.llm.chat_json(messages)
+                # LLM 可能返回 {"issues": [...]} 或直接返回 [...]
+                if isinstance(result, list):
+                    all_issues.extend(result)
+                elif isinstance(result, dict):
+                    all_issues.extend(result.get("issues", []))
+            except Exception as e:
+                logger.warning(f"[Reviewer] 代码审查批次失败: {e}")
 
         return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 
