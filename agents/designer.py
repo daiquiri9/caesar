@@ -5,25 +5,34 @@
 
 策略：
   - 每次 LLM 调用只处理 1 个接口的 1 个用例类型(fun/abn/sec)
+  - 支持并发调用 LLM，通过 config.designer.concurrency 控制并发数
   - 避免单次返回大 JSON 被 max_tokens 截断
 """
 
 import json
 import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
 
+# 默认并发数
+DEFAULT_CONCURRENCY = 1
+
 
 class DesignerAgent:
     """测试用例生成 Agent"""
 
-    def __init__(self, llm: LLMClient, prompts_dir: str):
+    def __init__(self, llm: LLMClient, prompts_dir: str, concurrency: int = DEFAULT_CONCURRENCY):
         self.llm = llm
         self.prompts_dir = prompts_dir
+        self.concurrency = max(1, concurrency)
         self._system_prompt = self._load_prompt("designer.md")
+        # 文件写入锁（虽然文件名不同，但保护目录级操作）
+        self._write_lock = threading.Lock()
 
     def _load_prompt(self, filename: str) -> str:
         path = os.path.join(self.prompts_dir, filename)
@@ -59,7 +68,7 @@ class DesignerAgent:
                 project_name, interfaces, feedback, output_dir
             )
         else:
-            # 全量生成模式：逐接口、逐类型生成
+            # 全量生成模式：逐接口、逐类型生成（支持并发）
             written_files = self._generate_all(
                 project_name, interface_list, output_dir
             )
@@ -70,30 +79,60 @@ class DesignerAgent:
     def _generate_all(
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:
-        """逐接口、逐类型生成所有测试用例"""
+        """逐接口、逐类型生成所有测试用例（支持并发）"""
         categories = ["fun", "abn", "sec"]
         all_written = []
-        total = len(interfaces) * len(categories)
-        done = 0
+        all_written_lock = threading.Lock()
 
+        # 构建任务列表
+        tasks = []
         for iface in interfaces:
-            iface_name = iface.get("name", "unknown")
             for cat in categories:
-                done += 1
-                logger.info(
-                    f"[Designer] [{done}/{total}] 接口={iface_name} 类型={cat}"
+                tasks.append((iface, cat))
+
+        total = len(tasks)
+        done_count = [0]  # 用列表包裹以便在闭包中修改
+        done_lock = threading.Lock()
+
+        def process_one(iface, cat):
+            """处理单个接口+类型的任务"""
+            iface_name = iface.get("name", "unknown")
+            with done_lock:
+                done_count[0] += 1
+                current = done_count[0]
+            logger.info(
+                f"[Designer] [{current}/{total}] 接口={iface_name} 类型={cat}"
+            )
+            try:
+                written = self._generate_one(
+                    project_name, iface, cat, output_dir
                 )
-                try:
-                    written = self._generate_one(
-                        project_name, iface, cat, output_dir
-                    )
+                with all_written_lock:
                     all_written.extend(written)
-                except Exception as e:
-                    logger.error(
-                        f"[Designer] 生成失败: {iface_name}/{cat}: {e}"
-                    )
-                    # 跳过失败的，继续其他的
-                    continue
+            except Exception as e:
+                logger.error(
+                    f"[Designer] 生成失败: {iface_name}/{cat}: {e}"
+                )
+
+        if self.concurrency <= 1:
+            # 串行模式（向后兼容）
+            for iface, cat in tasks:
+                process_one(iface, cat)
+        else:
+            # 并发模式
+            logger.info(f"[Designer] 并发模式，线程数: {self.concurrency}")
+            with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
+                futures = {
+                    executor.submit(process_one, iface, cat): (iface, cat)
+                    for iface, cat in tasks
+                }
+                for future in as_completed(futures):
+                    # 异常已在 process_one 中处理，这里只需等待完成
+                    try:
+                        future.result()
+                    except Exception as e:
+                        iface, cat = futures[future]
+                        logger.error(f"[Designer] 未预期异常: {iface.get('name')}/{cat}: {e}")
 
         return all_written
 
@@ -154,7 +193,7 @@ class DesignerAgent:
         result = self.llm.chat_json(messages)
         test_cases = result.get("test_cases", [])
 
-        # 立即写入文件（避免大量数据堆积在内存）
+        # 立即写入文件（线程安全）
         return self._write_test_files(test_cases, output_dir)
 
     def _fix_test_cases(
@@ -164,7 +203,7 @@ class DesignerAgent:
         feedback: list[dict],
         output_dir: str,
     ) -> list[dict]:
-        """根据反馈修复测试用例，每个文件单独修复"""
+        """根据反馈修复测试用例，支持并发"""
         # 按文件分组
         files_to_fix: dict[str, list[dict]] = {}
         generic_issues = []
@@ -176,9 +215,10 @@ class DesignerAgent:
                 generic_issues.append(issue)
 
         all_written = []
+        all_written_lock = threading.Lock()
 
-        # 逐文件修复
-        for filename, issues in files_to_fix.items():
+        def fix_one_file(filename, issues):
+            """修复单个文件"""
             logger.info(f"[Designer] 修复文件: {filename} ({len(issues)} 个问题)")
             filepath = os.path.join(output_dir, filename)
             existing = ""
@@ -232,9 +272,29 @@ class DesignerAgent:
                 result = self.llm.chat_json(messages)
                 test_cases = result.get("test_cases", [])
                 written = self._write_test_files(test_cases, output_dir)
-                all_written.extend(written)
+                with all_written_lock:
+                    all_written.extend(written)
             except Exception as e:
                 logger.error(f"[Designer] 修复 {filename} 失败: {e}")
+
+        # 并发修复文件
+        if self.concurrency > 1 and len(files_to_fix) > 1:
+            logger.info(f"[Designer] 并发修复 {len(files_to_fix)} 个文件，线程数: {self.concurrency}")
+            with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
+                futures = {
+                    executor.submit(fix_one_file, fn, issues): fn
+                    for fn, issues in files_to_fix.items()
+                }
+                for future in as_completed(futures):
+                    try:
+                        future.result()
+                    except Exception as e:
+                        fn = futures[future]
+                        logger.error(f"[Designer] 未预期异常修复 {fn}: {e}")
+        else:
+            # 串行模式
+            for filename, issues in files_to_fix.items():
+                fix_one_file(filename, issues)
 
         # 处理通用问题（无特定文件的反馈）
         if generic_issues and not files_to_fix:
@@ -245,7 +305,7 @@ class DesignerAgent:
         return all_written
 
     def _write_test_files(self, test_cases: list[dict], output_dir: str) -> list[dict]:
-        """将测试用例写入文件
+        """将测试用例写入文件（线程安全）
 
         Returns:
             写入的文件信息列表
@@ -268,8 +328,9 @@ class DesignerAgent:
             md_filename = f"{tc_id}.md"
             md_path = os.path.join(output_dir, md_filename)
             if text_content:
-                with open(md_path, "w", encoding="utf-8") as f:
-                    f.write(text_content)
+                with self._write_lock:
+                    with open(md_path, "w", encoding="utf-8") as f:
+                        f.write(text_content)
                 written.append({"filename": md_filename, "type": "md"})
 
             # 写入自动化用例
@@ -277,10 +338,11 @@ class DesignerAgent:
             code_filename = f"{tc_id}{code_ext}"
             code_path = os.path.join(output_dir, code_filename)
             if code_content:
-                with open(code_path, "w", encoding="utf-8") as f:
-                    f.write(code_content)
-                if code_type == "sh":
-                    os.chmod(code_path, 0o755)
+                with self._write_lock:
+                    with open(code_path, "w", encoding="utf-8") as f:
+                        f.write(code_content)
+                    if code_type == "sh":
+                        os.chmod(code_path, 0o755)
                 written.append({
                     "filename": code_filename,
                     "type": code_type,

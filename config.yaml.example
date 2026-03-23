@@ -5,6 +5,9 @@ llm:
   temperature: 0.3
   max_tokens: 16384
 
+designer:
+  concurrency: 3  # 并发 LLM 调用数，1=串行
+
 runner:
   base_image: "openeuler:24.03-lts-sp1"
   test_image: "oetest:latest"

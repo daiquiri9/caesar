@@ -52,7 +52,8 @@ class Orchestrator:
         dockerfile_path = os.path.join(tool_dir, "Dockerfile.oetest")
 
         self.analyzer = AnalyzerAgent(self.llm, prompts_dir)
-        self.designer = DesignerAgent(self.llm, prompts_dir)
+        concurrency = config.get("designer", {}).get("concurrency", 1)
+        self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.reviewer = ReviewerAgent(self.llm, prompts_dir)
         self.runner = RunnerAgent(self.llm, config, dockerfile_path)
 
