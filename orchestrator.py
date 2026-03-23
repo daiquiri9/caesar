@@ -106,27 +106,47 @@ class Orchestrator:
             logger.info("=" * 40)
 
             # --- Designer ---
-            logger.info("")
-            logger.info("-" * 30)
-            logger.info("Designer: 生成/修复测试用例")
-            logger.info("-" * 30)
+            # 检查磁盘上是否已有测试文件，如果有则跳过生成
+            existing_c_files = [
+                f for f in os.listdir(self.output_dir)
+                if f.startswith("test_") and f.endswith(".c")
+            ]
 
-            try:
-                test_files = self.designer.run(
-                    interfaces, self.output_dir, feedback=feedback
-                )
-            except Exception as e:
-                logger.error(f"Designer 异常: {e}")
-                logger.info("将在下一轮重试...")
-                feedback = [{"type": "designer_error", "detail": str(e), "severity": "high"}]
-                self._save_state({
-                    "interfaces": interfaces,
-                    "current_round": round_num,
-                    "feedback": feedback,
-                    "test_files": all_test_files,
-                    "phase": "designer_error",
-                })
-                continue
+            if existing_c_files and not feedback:
+                logger.info("")
+                logger.info("-" * 30)
+                logger.info(f"Designer: 跳过（已有 {len(existing_c_files)} 个测试文件）")
+                logger.info("-" * 30)
+                # 从磁盘文件构建 test_files 列表
+                test_files = []
+                for filename in existing_c_files:
+                    md_file = filename.replace(".c", ".md")
+                    test_files.append({
+                        "filename": filename,
+                        "md_file": md_file if os.path.exists(os.path.join(self.output_dir, md_file)) else None,
+                    })
+            else:
+                logger.info("")
+                logger.info("-" * 30)
+                logger.info("Designer: 生成/修复测试用例")
+                logger.info("-" * 30)
+
+                try:
+                    test_files = self.designer.run(
+                        interfaces, self.output_dir, feedback=feedback
+                    )
+                except Exception as e:
+                    logger.error(f"Designer 异常: {e}")
+                    logger.info("将在下一轮重试...")
+                    feedback = [{"type": "designer_error", "detail": str(e), "severity": "high"}]
+                    self._save_state({
+                        "interfaces": interfaces,
+                        "current_round": round_num,
+                        "feedback": feedback,
+                        "test_files": all_test_files,
+                        "phase": "designer_error",
+                    })
+                    continue
 
             # 合并测试文件列表（去重）
             existing_names = {f["filename"] for f in all_test_files}
