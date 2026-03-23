@@ -145,6 +145,20 @@ class ReviewerAgent:
     def _check_shell_syntax(self, filename: str, filepath: str) -> dict | None:
         """用 bash -n 检查 shell 脚本语法"""
         try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            # 检查是否使用了共享测试库
+            if "lib_test.sh" not in content:
+                if "assert_eq" in content or "test_end" in content:
+                    return {
+                        "type": "missing_shared_lib",
+                        "severity": "high",
+                        "file": filename,
+                        "detail": "未使用共享测试库，自行定义了测试函数",
+                        "suggestion": '删除自定义的测试函数，改为 source "$(dirname "$0")/../lib/lib_test.sh"',
+                    }
+
             result = subprocess.run(
                 ["bash", "-n", filepath],
                 capture_output=True,
