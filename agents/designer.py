@@ -82,7 +82,7 @@ class DesignerAgent:
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:
         """逐接口、逐类型生成所有测试用例（支持并发）"""
-        categories = ["fun", "abn", "sec"]
+        categories = ["fun", "abn"]
         all_written = []
         all_written_lock = threading.Lock()
 
