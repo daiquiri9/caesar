@@ -23,7 +23,7 @@ class LLMClient:
         self.model = llm_cfg.get("model", "")
         self.temperature = llm_cfg.get("temperature", 0.3)
         self.max_tokens = llm_cfg.get("max_tokens", 16384)
-        self.max_retries = 3
+        self.max_retries = 5
         self.retry_delay = 5  # 秒
 
         if not self.api_url:
@@ -104,11 +104,18 @@ class LLMClient:
                 return content, was_truncated
 
             except requests.exceptions.RequestException as e:
-                logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
-                if attempt < self.max_retries:
-                    time.sleep(self.retry_delay * attempt)
+                # 429 限流单独处理：更长的指数退避
+                is_429 = "429" in str(e)
+                max_tries = 5 if is_429 else self.max_retries
+                if attempt > max_tries:
+                    raise RuntimeError(f"LLM 请求在 {max_tries} 次重试后仍然失败: {e}")
+                if is_429:
+                    wait = min(5 * (2 ** (attempt - 1)), 60)  # 5, 10, 20, 40, 60
+                    logger.warning(f"API 限流，等待 {wait}s 后重试 ({attempt}/{max_tries})")
                 else:
-                    raise RuntimeError(f"LLM 请求在 {self.max_retries} 次重试后仍然失败: {e}")
+                    wait = self.retry_delay * attempt
+                    logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
+                time.sleep(wait)
 
             except (ValueError, KeyError, json.JSONDecodeError) as e:
                 logger.warning(f"LLM 响应解析失败 (尝试 {attempt}/{self.max_retries}): {e}")
