@@ -12,6 +12,7 @@
 import json
 import logging
 import os
+import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -60,6 +61,7 @@ class DesignerAgent:
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
 
         os.makedirs(output_dir, exist_ok=True)
+        self._deploy_libs(output_dir)
 
         if feedback:
             # 修复模式：根据反馈修复有问题的用例
@@ -136,6 +138,20 @@ class DesignerAgent:
 
         return all_written
 
+    def _deploy_libs(self, output_dir: str):
+        """将公共测试库文件复制到输出目录"""
+        templates_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "templates"
+        )
+        for lib_file in ("lib_test.h", "lib_test.sh"):
+            src = os.path.join(templates_dir, lib_file)
+            dst = os.path.join(output_dir, lib_file)
+            if os.path.exists(src):
+                shutil.copy2(src, dst)
+                if lib_file.endswith(".sh"):
+                    os.chmod(dst, 0o755)
+        logger.info(f"[Designer] 公共测试库已部署到 {output_dir}")
+
     @staticmethod
     def _sanitize_name(name: str) -> str:
         """将接口名转换为合法的文件名片段"""
@@ -169,14 +185,8 @@ class DesignerAgent:
 1. 只生成 1 个 {category} 类型的测试用例（包含多个测试点）
 2. CLI 相关测试优先使用 shell 脚本 (.sh)
 3. API/库函数测试使用 C 代码 (.c)
-4. C 代码必须使用以下自定义测试宏，不要使用任何第三方测试框架:
-   ```c
-   #define TEST_ASSERT(cond, msg) do {{ \\
-       if (!(cond)) {{ fprintf(stderr, "FAIL: %s\\n", msg); return 1; }} \\
-       else {{ printf("PASS: %s\\n", msg); }} \\
-   }} while(0)
-   ```
-5. Shell 脚本第一行为 #!/bin/bash，使用 set -e
+4. C 代码必须 `#include "lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
+5. Shell 脚本必须 `source "$(dirname "$0")/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数，不要自己定义这些函数
 6. 用例编号格式: test_{safe_name}_{category}.NNN（用接口名命名，方便追溯）
 
 请返回以下 JSON 格式:
