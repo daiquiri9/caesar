@@ -129,9 +129,13 @@ class Orchestrator:
                 test_files = []
                 for filename in existing_c_files:
                     md_file = filename.replace(".c", ".md")
+                    ext = os.path.splitext(filename)[1]
+                    file_type = "c" if ext == ".c" else "sh" if ext == ".sh" else "unknown"
                     test_files.append({
                         "filename": filename,
+                        "type": file_type,
                         "md_file": md_file if os.path.exists(os.path.join(self.output_dir, md_file)) else None,
+                        "dependencies": [],
                     })
             else:
                 logger.info("")
