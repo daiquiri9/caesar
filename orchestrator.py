@@ -22,6 +22,15 @@ from utils.report import (
     generate_run_report,
     save_report,
 )
+from constants import (
+    PHASE_COMPLETED,
+    PHASE_DESIGNER_ERROR,
+    PHASE_MAX_ROUNDS,
+    PHASE_REVIEW_FAILED,
+    PHASE_REVIEWED,
+    PHASE_RUNNER_ERROR,
+    PHASE_RUNNER_FAILED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +114,7 @@ class Orchestrator:
 
         # 从 reviewed/runner_error 恢复时，跳过 Reviewer 直接进 Runner
         restored_phase = state.get("phase", "")
-        skip_reviewer = restored_phase in ("reviewed", "runner_error") and not feedback
+        skip_reviewer = restored_phase in (PHASE_REVIEWED, PHASE_RUNNER_ERROR) and not feedback
 
         for round_num in range(start_round + 1, self.max_rounds + 1):
             logger.info("")
@@ -150,13 +159,13 @@ class Orchestrator:
                 except Exception as e:
                     logger.error(f"Designer 异常: {e}")
                     logger.info("将在下一轮重试...")
-                    feedback = [{"type": "designer_error", "detail": str(e), "severity": "high"}]
+                    feedback = [{"type": PHASE_DESIGNER_ERROR, "detail": str(e), "severity": "high"}]
                     self._save_state({
                         "interfaces": interfaces,
                         "current_round": round_num,
                         "feedback": feedback,
                         "test_files": all_test_files,
-                        "phase": "designer_error",
+                        "phase": PHASE_DESIGNER_ERROR,
                     })
                     continue
 
@@ -205,7 +214,7 @@ class Orchestrator:
                         "current_round": round_num,
                         "feedback": feedback,
                         "test_files": all_test_files,
-                        "phase": "review_failed",
+                        "phase": PHASE_REVIEW_FAILED,
                     })
                     continue
 
@@ -227,7 +236,7 @@ class Orchestrator:
                     "current_round": round_num,
                     "feedback": [{"type": "infra_error", "detail": str(e), "severity": "critical"}],
                     "test_files": all_test_files,
-                    "phase": "runner_error",
+                    "phase": PHASE_RUNNER_ERROR,
                 })
                 raise  # 终止流程，不交回 Designer
 
@@ -243,7 +252,7 @@ class Orchestrator:
                     "current_round": round_num,
                     "feedback": feedback,
                     "test_files": all_test_files,
-                    "phase": "runner_failed",
+                    "phase": PHASE_RUNNER_FAILED,
                 })
                 continue
 
@@ -260,7 +269,7 @@ class Orchestrator:
                 "interfaces": interfaces,
                 "current_round": round_num,
                 "test_files": all_test_files,
-                "phase": "completed",
+                "phase": PHASE_COMPLETED,
                 "completed_at": datetime.now().isoformat(),
             })
 
@@ -279,7 +288,7 @@ class Orchestrator:
             "current_round": self.max_rounds,
             "test_files": all_test_files,
             "feedback": feedback,
-            "phase": "max_rounds_reached",
+            "phase": PHASE_MAX_ROUNDS,
         })
 
         return False
