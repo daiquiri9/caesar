@@ -14,6 +14,7 @@ from constants import (
     FORBIDDEN_TEST_FRAMEWORKS,
     TEST_CATEGORY_KEYS,
     TEST_LIB_C_INCLUDE,
+    TEST_LIB_FILES,
     sanitize_name,
     test_file_prefix,
 )
@@ -169,7 +170,8 @@ class ReviewerAgent:
                 content = f.read()
 
             # 检查是否使用了共享测试库
-            if "lib_test.sh" not in content:
+            sh_lib = TEST_LIB_FILES[1]  # lib_test.sh
+            if sh_lib not in content:
                 if "assert_eq" in content or "test_end" in content:
                     return {
                         "type": "missing_shared_lib",

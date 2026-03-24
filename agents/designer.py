@@ -424,7 +424,7 @@ class DesignerAgent:
 
         for tc in test_cases:
             tc_id = tc.get("id", "")
-            category = tc.get("category", "fun")
+            category = tc.get("category", TEST_CATEGORY_KEYS[0])
             code_type = tc.get("code_type", "sh")
             text_content = tc.get("text_content", "")
             code_content = tc.get("code_content", "")
