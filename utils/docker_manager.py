@@ -9,6 +9,8 @@ import os
 import subprocess
 import time
 
+from constants import TIMEOUT_DOCKER_BUILD, TIMEOUT_DOCKER_CLEANUP, TIMEOUT_DOCKER_INSPECT
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,10 +48,11 @@ class DockerManager:
         try:
             result = subprocess.run(
                 ["docker", "image", "inspect", self.test_image],
-                capture_output=True, timeout=10,
+                capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
             )
             return result.returncode == 0
-        except Exception:
+        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+            logger.warning(f"Docker 镜像检查失败: {e}")
             return False
 
     def build_image(self, dockerfile_path: str) -> bool:
@@ -72,7 +75,7 @@ class DockerManager:
                 ["docker", "build", "-t", self.test_image, "-f", dockerfile_path, "."],
                 capture_output=True,
                 text=True,
-                timeout=600,
+                timeout=TIMEOUT_DOCKER_BUILD,
                 cwd=os.path.dirname(dockerfile_path) or ".",
             )
 
@@ -302,7 +305,7 @@ class DockerManager:
             subprocess.run(
                 ["docker", "rmi", self.test_image],
                 capture_output=True,
-                timeout=30,
+                timeout=TIMEOUT_DOCKER_CLEANUP,
             )
             logger.info(f"已清理镜像: {self.test_image}")
         except Exception as e:

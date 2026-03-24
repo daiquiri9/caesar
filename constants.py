@@ -30,6 +30,15 @@ FORBIDDEN_TEST_FRAMEWORKS = [
     "unity.h", "greatest.h", "munit.h",
 ]
 
+# ============================================================
+# 超时配置（秒）
+# ============================================================
+TIMEOUT_LLM_REQUEST = 300       # LLM API 请求超时
+TIMEOUT_DOCKER_INSPECT = 10     # docker image inspect
+TIMEOUT_DOCKER_BUILD = 600      # docker build
+TIMEOUT_DOCKER_CLEANUP = 30     # docker rmi 清理
+TIMEOUT_SHELL_SYNTAX = 10       # bash -n 语法检查
+
 
 # ============================================================
 # 公共工具函数

@@ -16,6 +16,7 @@ from constants import (
     TEST_CATEGORY_KEYS,
     TEST_LIB_C_INCLUDE,
     TEST_LIB_FILES,
+    TIMEOUT_SHELL_SYNTAX,
     sanitize_name,
     test_file_prefix,
 )
@@ -180,7 +181,7 @@ class ReviewerAgent(BaseAgent):
                 ["bash", "-n", filepath],
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=TIMEOUT_SHELL_SYNTAX,
             )
             if result.returncode != 0:
                 return {

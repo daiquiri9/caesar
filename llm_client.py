@@ -11,6 +11,8 @@ import time
 
 import requests
 
+from constants import TIMEOUT_LLM_REQUEST
+
 logger = logging.getLogger(__name__)
 
 
@@ -73,7 +75,7 @@ class LLMClient:
                     self.api_url,
                     headers=headers,
                     json=payload,
-                    timeout=300,  # 5 分钟超时
+                    timeout=TIMEOUT_LLM_REQUEST,
                 )
                 resp.raise_for_status()
                 data = resp.json()
