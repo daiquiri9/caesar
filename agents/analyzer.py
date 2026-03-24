@@ -178,16 +178,11 @@ class AnalyzerAgent:
         """格式化 tree-sitter 结构化数据为可读文本"""
         parts = []
 
-        # 函数
+        # 函数（source_reader 已过滤 static，这里直接使用）
         functions = structural.get("functions", [])
         if functions:
-            # 过滤掉 static 函数，只展示公开函数
-            public_funcs = [
-                f for f in functions
-                if not f.get("signature", "").lstrip().startswith("static")
-            ]
-            parts.append(f"### 公开函数 ({len(public_funcs)}/{len(functions)} 个，已过滤 static）")
-            for func in public_funcs[:100]:
+            parts.append(f"### 公开函数 ({len(functions)} 个)")
+            for func in functions[:100]:
                 sig = func.get("signature", func.get("name", ""))
                 parts.append(f"  - `{sig}` ({func.get('file', '')}:{func.get('line', '')})")
 
