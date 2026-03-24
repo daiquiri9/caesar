@@ -95,3 +95,28 @@ You MUST return a valid JSON with this structure:
 7. Each test file must be self-contained and independently executable
 8. Handle test cleanup (temporary files, processes, etc.) properly
 9. If you receive feedback about issues, fix ONLY the affected test cases and return them
+
+## CRITICAL: Prevent Common Errors
+
+### 1. Prevent code truncation (most important!)
+- **Limit each test file to at most 5 test points (functions)** — do not write long test files
+- **Always write `main()` function FIRST**, then fill in test functions — never leave main() to the end
+- Keep each test function short (< 30 lines)
+- Avoid long string literals in TEST_ASSERT messages — keep messages under 60 characters
+- Total code_content must stay under 150 lines
+
+### 2. Prevent resource leaks
+- Every `obmm_export()` must have a matching `obmm_unexport()` in cleanup
+- Every `obmm_import()` must have a matching `obmm_unimport()` in cleanup
+- Every `malloc()` / `mmap()` must have a matching `free()` / `munmap()`
+- Every `open()` must have a matching `close()`
+- Use `if (id != INVALID) { cleanup(id); }` pattern after every API call
+
+### 3. Prevent false-pass assertions
+- NEVER use `TEST_ASSERT(1, ...)` — this always passes and tests nothing
+- NEVER use `TEST_ASSERT(0, ...)` unless intentionally marking a failure
+- Every TEST_ASSERT must check an actual return value or state from the API under test
+
+### 4. C89 compatibility
+- Declare all variables at the top of each block, before any statements
+- Use `int i;` not `for (int i = 0; ...)`
