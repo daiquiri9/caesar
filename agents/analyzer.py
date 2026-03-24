@@ -148,7 +148,7 @@ class AnalyzerAgent:
             source_content.append(f"### {rel_path}\n```c\n{content}\n```")
         source_text = "\n\n".join(source_content)
 
-        user_message = f"""请分析以下 C 项目并提取所有对外接口。
+        user_message = f"""请分析以下 C 项目并提取所有公开 API 接口。
 
 ## 项目概览
 {project_summary}
@@ -161,7 +161,13 @@ class AnalyzerAgent:
 
 {source_text}
 
-请按照要求的 JSON 格式返回完整的接口清单。注意要覆盖所有类型的接口（CLI、API、配置文件、内核接口等）。
+请按照要求的 JSON 格式返回公开 API 的接口清单。
+注意：
+- 只提取在 **公开头文件(.h)** 中声明的非 static 函数
+- 不要包含 CLI 工具（如 main 函数所在的可执行程序）
+- 不要包含配置文件路径
+- 不要包含 syscall 包装函数（如 capget/capset）
+- 不要包含属于其他独立库的函数（如 psx_* 属于 libpsx，不是 libcap）
 """
         return [
             {"role": "system", "content": self._system_prompt},
@@ -175,9 +181,13 @@ class AnalyzerAgent:
         # 函数
         functions = structural.get("functions", [])
         if functions:
-            parts.append(f"### 函数 ({len(functions)} 个)")
-            # 只列出前 100 个关键函数
-            for func in functions[:100]:
+            # 过滤掉 static 函数，只展示公开函数
+            public_funcs = [
+                f for f in functions
+                if not f.get("signature", "").lstrip().startswith("static")
+            ]
+            parts.append(f"### 公开函数 ({len(public_funcs)}/{len(functions)} 个，已过滤 static）")
+            for func in public_funcs[:100]:
                 sig = func.get("signature", func.get("name", ""))
                 parts.append(f"  - `{sig}` ({func.get('file', '')}:{func.get('line', '')})")
 
