@@ -7,7 +7,6 @@
 import logging
 import os
 import subprocess
-import tempfile
 
 logger = logging.getLogger(__name__)
 
@@ -41,21 +40,30 @@ class DockerManager:
         self.test_image = runner_cfg.get("test_image", "oetest:latest")
         self._image_built = False
 
-    def build_image(self, dockerfile_path: str, extra_packages: list[str] = None) -> bool:
-        """构建测试镜像
+    def image_exists(self) -> bool:
+        """检查测试镜像是否已存在"""
+        try:
+            result = subprocess.run(
+                ["docker", "image", "inspect", self.test_image],
+                capture_output=True, timeout=10,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
+
+    def build_image(self, dockerfile_path: str) -> bool:
+        """构建测试镜像（如果已存在则跳过）
 
         Args:
             dockerfile_path: Dockerfile 路径
-            extra_packages: 额外需要安装的包（项目特定依赖）
 
         Returns:
             是否构建成功
         """
-        if extra_packages:
-            # 动态生成包含额外依赖的 Dockerfile
-            dockerfile_path = self._create_extended_dockerfile(
-                dockerfile_path, extra_packages
-            )
+        if self.image_exists():
+            logger.info(f"测试镜像已存在，跳过构建: {self.test_image}")
+            self._image_built = True
+            return True
 
         logger.info(f"构建测试镜像: {self.test_image}")
         try:
@@ -82,32 +90,12 @@ class DockerManager:
             logger.error("docker 命令未找到，请确认 Docker 已安装")
             return False
 
-    def _create_extended_dockerfile(
-        self, base_dockerfile: str, extra_packages: list[str]
-    ) -> str:
-        """在基础 Dockerfile 上追加项目特定依赖"""
-        with open(base_dockerfile, "r") as f:
-            base_content = f.read()
-
-        pkg_str = " ".join(extra_packages)
-        extended = base_content.rstrip() + f"\n\n# 项目特定依赖 (由 runner agent 动态添加)\nRUN yum install -y {pkg_str} && yum clean all\n"
-
-        # 写入临时文件（与 base 同目录以确保 docker build context 正确）
-        fd = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".Dockerfile", dir=os.path.dirname(base_dockerfile),
-            delete=False,
-        )
-        fd.write(extended)
-        fd.close()
-
-        logger.info(f"生成扩展 Dockerfile，额外包: {pkg_str}")
-        return fd.name
-
     def run_command_in_container(
         self,
         test_dir: str,
         command: str,
         timeout: int = 120,
+        extra_packages: list[str] | None = None,
     ) -> RunResult:
         """在容器内执行命令
 
@@ -115,6 +103,7 @@ class DockerManager:
             test_dir: 宿主机上的测试目录（将挂载到容器 /tests/）
             command: 要在容器内执行的命令
             timeout: 命令超时（秒）
+            extra_packages: 在执行前需要安装的额外包
 
         Returns:
             RunResult
@@ -125,6 +114,12 @@ class DockerManager:
         # 挂载 test_dir 的父目录（workspace/），使 ../lib/ 可见
         workspace_dir = os.path.dirname(abs_test_dir)
         test_basename = os.path.basename(abs_test_dir)
+
+        # 如需额外依赖，在命令前追加 yum install
+        if extra_packages:
+            pkg_str = " ".join(extra_packages)
+            command = f"yum install -y {pkg_str} > /dev/null 2>&1; {command}"
+
         docker_cmd = [
             "docker", "run", "--rm",
             "-v", f"{workspace_dir}:/workspace",
@@ -163,12 +158,13 @@ class DockerManager:
                 duration=duration,
             )
 
-    def run_tests(self, test_dir: str, test_files: list[dict]) -> list[dict]:
+    def run_tests(self, test_dir: str, test_files: list[dict], extra_packages: list[str] | None = None) -> list[dict]:
         """在容器内编译并执行测试文件
 
         Args:
             test_dir: 测试目录路径
             test_files: 测试文件信息列表 [{"filename": "test_xxx.c", "type": "c"}, ...]
+            extra_packages: 容器运行时需要额外安装的包
 
         Returns:
             执行结果列表
@@ -180,10 +176,12 @@ class DockerManager:
             file_type = tf.get("type", "c")
 
             if file_type == "c":
-                # 编译
+                # 编译（首次调用时安装额外依赖）
                 basename = os.path.splitext(filename)[0]
                 compile_cmd = f"clang -o {basename} {filename} -Wall -Werror 2>&1"
-                compile_result = self.run_command_in_container(test_dir, compile_cmd)
+                compile_result = self.run_command_in_container(
+                    test_dir, compile_cmd, extra_packages=extra_packages,
+                )
 
                 if not compile_result.success:
                     results.append({
@@ -213,7 +211,9 @@ class DockerManager:
             elif file_type == "sh":
                 # 直接执行
                 run_cmd = f"bash {filename} 2>&1"
-                run_result = self.run_command_in_container(test_dir, run_cmd)
+                run_result = self.run_command_in_container(
+                    test_dir, run_cmd, extra_packages=extra_packages,
+                )
                 results.append({
                     "filename": filename,
                     "phase": "run",
@@ -226,17 +226,6 @@ class DockerManager:
 
         return results
 
-    def image_exists(self) -> bool:
-        """检查测试镜像是否已存在"""
-        try:
-            result = subprocess.run(
-                ["docker", "image", "inspect", self.test_image],
-                capture_output=True,
-                timeout=10,
-            )
-            return result.returncode == 0
-        except Exception:
-            return False
 
     def cleanup(self):
         """清理测试镜像"""

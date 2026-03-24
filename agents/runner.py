@@ -22,6 +22,7 @@ class RunnerAgent:
         self.docker = DockerManager(config)
         self.dockerfile_path = dockerfile_path
         self._image_ready = False
+        self._extra_packages: list[str] = []
 
     def run(self, test_dir: str, test_files: list[dict]) -> dict:
         """在容器内编译并执行测试
@@ -51,7 +52,7 @@ class RunnerAgent:
 
         # 3. 执行测试
         logger.info(f"[Runner] 执行 {len(executable_files)} 个测试文件...")
-        results = self.docker.run_tests(test_dir, executable_files)
+        results = self.docker.run_tests(test_dir, executable_files, extra_packages=self._extra_packages or None)
 
         # 4. 汇总结果
         failures = [r for r in results if not r.get("success", False)]
@@ -80,37 +81,27 @@ class RunnerAgent:
 
     def _prepare_image(self, test_files: list[dict]):
         """准备测试镜像（识别依赖并构建）"""
-        # 检查镜像是否已存在
-        if self.docker.image_exists():
-            logger.info("[Runner] 测试镜像已存在，跳过构建")
-            self._image_ready = True
-            return
-
-        # 收集所有依赖
+        # 收集项目特定依赖（运行时安装，不烘焙到镜像）
         all_deps = set()
         for tf in test_files:
             deps = tf.get("dependencies", [])
             all_deps.update(deps)
 
-        # 用 LLM 分析可能遗漏的依赖
         logger.info("[Runner] 分析测试依赖...")
         extra_deps = self._analyze_dependencies(test_files)
         all_deps.update(extra_deps)
 
-        # 过滤掉空字符串和已知在基础镜像中的包
+        # 过滤基础镜像已有的包
         base_packages = {"clang", "llvm", "make", "cmake", "autoconf", "automake",
                          "libtool", "bison", "flex", "pkg-config", "openssl-devel",
                          "zlib-devel"}
-        extra_packages = [p for p in all_deps if p and p not in base_packages]
+        self._extra_packages = [p for p in all_deps if p and p not in base_packages]
 
-        if extra_packages:
-            logger.info(f"[Runner] 需要额外安装: {extra_packages}")
+        if self._extra_packages:
+            logger.info(f"[Runner] 容器运行时将安装: {self._extra_packages}")
 
-        # 构建镜像
-        success = self.docker.build_image(
-            self.dockerfile_path,
-            extra_packages=extra_packages if extra_packages else None,
-        )
+        # 构建基础镜像（已存在则跳过）
+        success = self.docker.build_image(self.dockerfile_path)
 
         if not success:
             raise RuntimeError("测试镜像构建失败")
