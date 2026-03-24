@@ -235,9 +235,6 @@ class ReviewerAgent:
                 try:
                     with open(filepath, "r", encoding="utf-8") as f:
                         content = f.read()
-                    # 限制单文件大小
-                    if len(content) > 3000:
-                        content = content[:3000] + "\n/* ... 截断 ... */"
                     code_files[filename] = content
                 except Exception:
                     pass
