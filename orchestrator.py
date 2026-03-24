@@ -166,6 +166,13 @@ class Orchestrator:
             logger.info("Reviewer: 审查测试用例")
             logger.info("-" * 30)
 
+            # 备份上一轮的审查报告（供人工对比）
+            prev_report = os.path.join(self.output_dir, "review_report.json")
+            if os.path.isfile(prev_report):
+                backup = f"{prev_report}.{round_num - 1}"
+                os.replace(prev_report, backup)
+                logger.info(f"上一轮审查报告已备份: {os.path.basename(backup)}")
+
             review_result = self.reviewer.run(interfaces, self.output_dir)
 
             if review_result["status"] == "fail":
