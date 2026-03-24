@@ -106,11 +106,10 @@ You MUST return a valid JSON with this structure:
 - Total code_content must stay under 150 lines
 
 ### 2. Prevent resource leaks
-- Every `obmm_export()` must have a matching `obmm_unexport()` in cleanup
-- Every `obmm_import()` must have a matching `obmm_unimport()` in cleanup
-- Every `malloc()` / `mmap()` must have a matching `free()` / `munmap()`
-- Every `open()` must have a matching `close()`
-- Use `if (id != INVALID) { cleanup(id); }` pattern after every API call
+- Every resource acquisition must have a matching release in cleanup (e.g. malloc↔free, open↔close, mmap↔munmap)
+- For project-specific API pairs (e.g. init↔fini, create↔destroy, export↔unexport), always pair them
+- Use defensive cleanup pattern: `if (resource != INVALID) { release(resource); }`
+- If a test calls an API that allocates a resource, always release it before the test function returns
 
 ### 3. Prevent false-pass assertions
 - NEVER use `TEST_ASSERT(1, ...)` — this always passes and tests nothing
