@@ -6,6 +6,7 @@
 
 import json
 import logging
+import re
 import time
 
 import requests
@@ -168,7 +169,6 @@ class LLMClient:
         logger.warning("尝试修复截断的 JSON...")
         repaired = self._repair_truncated_json(text)
         # 截断点可能在数组元素中间，去掉最后一个不完整的元素
-        import re
         repaired = re.sub(r',\s*\{[^}]*$', '', repaired)  # 去掉末尾不完整的 {...
         repaired = self._repair_truncated_json(repaired)   # 再次闭合括号
         try:

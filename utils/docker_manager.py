@@ -7,6 +7,7 @@
 import logging
 import os
 import subprocess
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,6 @@ class DockerManager:
         Returns:
             RunResult
         """
-        import time
 
         abs_test_dir = os.path.abspath(test_dir)
         # 挂载 test_dir 的父目录（workspace/），使 ../lib/ 可见
@@ -295,6 +295,7 @@ class DockerManager:
                     source_files.append(container_path)
 
         return sorted(source_files)
+
     def cleanup(self):
         """清理测试镜像"""
         try:

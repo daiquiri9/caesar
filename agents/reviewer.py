@@ -255,8 +255,8 @@ class ReviewerAgent:
                     with open(filepath, "r", encoding="utf-8") as f:
                         content = f.read()
                     code_files[filename] = content
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"读取测试文件失败 {filename}: {e}")
 
         if not code_files:
             return {"status": "pass", "issues": []}

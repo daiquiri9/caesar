@@ -6,6 +6,7 @@
 
 import logging
 import os
+import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -379,7 +380,6 @@ def _node_text(node, source: str) -> str:
 
 def _parse_c_file_fallback(filepath: str) -> list[dict]:
     """tree-sitter 不可用时的简单回退解析（基于正则）"""
-    import re
 
     symbols = []
     try:
