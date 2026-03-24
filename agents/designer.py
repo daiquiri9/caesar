@@ -1,10 +1,10 @@
 """Designer Agent
 
-基于接口清单生成全量测试用例（fun/abn）。
+基于接口清单生成全量测试用例。
 生成文本用例 (.md) 和自动化用例 (.c/.sh)，一一对应。
 
 策略：
-  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型(fun/abn)
+  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型
   - 支持并发调用 LLM，通过 config.designer.concurrency 控制并发数
   - 避免单次返回大 JSON 被 max_tokens 截断
 """
@@ -17,6 +17,7 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class DesignerAgent:
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:
         """逐接口、逐类型生成所有测试用例（支持并发）"""
-        categories = ["fun", "abn"]
+        categories = TEST_CATEGORY_KEYS
         all_written = []
         all_written_lock = threading.Lock()
 
@@ -176,7 +177,7 @@ class DesignerAgent:
         iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
         iface_name = interface.get("name", "unknown")
         safe_name = self._sanitize_name(iface_name)
-        cat_desc = {"fun": "功能测试", "abn": "可靠性/异常测试"}
+        cat_desc = TEST_CATEGORIES
 
         user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
 
@@ -335,7 +336,7 @@ class DesignerAgent:
   "test_cases": [
     {{
       "id": "用例ID",
-      "category": "fun/abn",
+      "category": "{'/'.join(TEST_CATEGORY_KEYS)}",
       "interface": "接口名",
       "description": "修改说明",
       "code_type": "c 或 sh",
@@ -390,7 +391,7 @@ class DesignerAgent:
                 iface_name = issue.get("interface", "")
                 # 从 detail 推断缺少的类型
                 detail = issue.get("detail", "")
-                for cat in ("fun", "abn"):
+                for cat in TEST_CATEGORY_KEYS:
                     if cat in detail:
                         # 找到对应接口
                         for iface in interface_list:
@@ -422,7 +423,7 @@ class DesignerAgent:
             写入的文件信息列表
         """
         written = []
-        counters = {"fun": 0, "abn": 0}
+        counters = {k: 0 for k in TEST_CATEGORY_KEYS}
 
         for tc in test_cases:
             tc_id = tc.get("id", "")

@@ -6,7 +6,10 @@
 import json
 import logging
 import os
+import re
 from datetime import datetime
+
+from constants import TEST_CATEGORY_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +28,11 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
     total = len(interface_list)
 
     # 统计各类型用例数量
-    fun_count = sum(1 for f in test_files if "_fun." in f)
-    abn_count = sum(1 for f in test_files if "_abn." in f)
+    cat_counts = {}
+    for cat in TEST_CATEGORY_KEYS:
+        cat_counts[cat] = sum(1 for f in test_files if f"_{cat}." in f)
 
     # 按接口检查覆盖率（用接口名匹配文件名）
-    import re
     covered = []
     uncovered = []
 
@@ -38,26 +41,20 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
         safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
         safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
 
-        has_fun = any(f"test_{safe_name}_fun." in f for f in test_files)
-        has_abn = any(f"test_{safe_name}_abn." in f for f in test_files)
+        has_cats = {cat: any(f"test_{safe_name}_{cat}." in f for f in test_files) for cat in TEST_CATEGORY_KEYS}
 
-        if has_fun and has_abn:
+        if all(has_cats.values()):
             covered.append(iface_name)
         else:
-            missing = []
-            if not has_fun:
-                missing.append("fun")
-            if not has_abn:
-                missing.append("abn")
+            missing = [cat for cat, has in has_cats.items() if not has]
             uncovered.append({"name": iface_name, "missing": missing})
 
     report = {
         "timestamp": datetime.now().isoformat(),
         "total_interfaces": total,
         "test_cases": {
-            "fun": fun_count,
-            "abn": abn_count,
-            "total": fun_count + abn_count,
+            **cat_counts,
+            "total": sum(cat_counts.values()),
         },
         "coverage": {
             "covered": len(covered),
