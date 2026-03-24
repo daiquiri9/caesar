@@ -202,15 +202,15 @@ class Orchestrator:
                 run_result = self.runner.run(self.output_dir, all_test_files)
             except RuntimeError as e:
                 logger.error(f"Runner 执行失败: {e}")
+                logger.error("这是基础设施错误（如镜像构建失败），不是用例问题，终止流程")
                 self._save_state({
                     "interfaces": interfaces,
                     "current_round": round_num,
-                    "feedback": [{"type": "runtime_error", "detail": str(e), "severity": "high"}],
+                    "feedback": [{"type": "infra_error", "detail": str(e), "severity": "critical"}],
                     "test_files": all_test_files,
                     "phase": "runner_error",
                 })
-                feedback = [{"type": "runtime_error", "detail": str(e), "severity": "high"}]
-                continue
+                raise  # 终止流程，不交回 Designer
 
             if run_result["status"] == "fail":
                 failures = run_result.get("failures", [])

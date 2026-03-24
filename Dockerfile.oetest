@@ -1,4 +1,4 @@
-FROM openeuler:24.03-lts-sp1
+FROM openeuler/openeuler:24.03-lts-sp1
 
 # 只安装通用编译工具链，项目特定依赖由 runner agent 动态追加
 RUN yum install -y \
