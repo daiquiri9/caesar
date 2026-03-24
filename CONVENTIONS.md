@@ -1,0 +1,78 @@
+# ctest-gen 开发约定
+
+## 1. 常量集中管理 (Single Source of Truth)
+
+所有跨模块共享的常量/配置/工具函数必须定义在 `constants.py`，禁止在业务代码中硬编码。
+
+### 必须集中管理的内容
+
+| 类型 | 示例 | 定义位置 |
+|------|------|---------|
+| 枚举/分类值 | 测试类型 `fun`/`abn` | `constants.py: TEST_CATEGORIES` |
+| 文件路径/模式 | `lib_test.h` | `constants.py: TEST_LIB_FILES` |
+| 字符串模板 | `#include "../lib/lib_test.h"` | `constants.py: TEST_LIB_C_INCLUDE` |
+| 黑白名单 | 禁用框架列表 | `constants.py: FORBIDDEN_TEST_FRAMEWORKS` |
+| 跨模块工具函数 | 接口名转文件名 | `constants.py: sanitize_name()` |
+| 命名规则 | 文件前缀拼接 | `constants.py: test_file_prefix()` |
+
+### 判断标准
+
+- **同一个字符串/值出现在 2 个以上文件** → 必须提取到 `constants.py`
+- **同一逻辑在 2 个以上文件实现** → 必须提取为公共函数
+- **新增功能需要改 2 个以上文件的同类字面量** → 设计上有问题，先重构
+
+### 反模式 ❌
+
+```python
+# ❌ 字符串散落
+for cat in ("fun", "abn"):  # reviewer.py
+categories = ["fun", "abn"]  # designer.py
+
+# ❌ 逻辑重复
+safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', name)  # 三个文件各写一遍
+```
+
+### 正确模式 ✅
+
+```python
+# ✅ 集中定义，各处导入
+from constants import TEST_CATEGORY_KEYS, sanitize_name
+for cat in TEST_CATEGORY_KEYS:
+safe_name = sanitize_name(name)
+```
+
+---
+
+## 2. 数据清洗在源头 (Clean at Source)
+
+数据过滤/清洗应该在**数据产生的模块**完成，下游消费者信任上游数据。
+
+### 正确做法
+
+```
+source_reader.py (过滤 static) → analyzer.py (直接使用) → designer.py
+```
+
+### 反模式
+
+```
+source_reader.py (不过滤) → analyzer.py (过滤一次) → designer.py (再过滤一次)
+```
+
+---
+
+## 3. Prompt 与代码逻辑一致
+
+LLM prompt 中的约束 **不能与代码逻辑矛盾**：
+- system prompt 说 "skip static"，user message 就不能说 "覆盖所有类型"
+- prompt 中引用的常量应该通过变量插值，不要手写字面量
+
+---
+
+## 4. 新增功能的自查清单
+
+新增测试类型、新增检查规则等变更前，先确认：
+
+- [ ] 是否只需改 `constants.py` 一处？
+- [ ] 有没有其他文件还在硬编码旧值？（`grep` 一下）
+- [ ] 新逻辑是否和已有模块中的某段代码重复？
