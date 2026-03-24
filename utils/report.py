@@ -9,7 +9,7 @@ import os
 import re
 from datetime import datetime
 
-from constants import TEST_CATEGORY_KEYS
+from constants import TEST_CATEGORY_KEYS, sanitize_name, test_file_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +38,12 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
 
     for iface in interface_list:
         iface_name = iface.get("name", "unknown")
-        safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
-        safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
+        safe_name = sanitize_name(iface_name)
 
-        has_cats = {cat: any(f"test_{safe_name}_{cat}." in f for f in test_files) for cat in TEST_CATEGORY_KEYS}
+        has_cats = {
+            cat: any(f"{test_file_prefix(safe_name, cat)}." in f for f in test_files)
+            for cat in TEST_CATEGORY_KEYS
+        }
 
         if all(has_cats.values()):
             covered.append(iface_name)

@@ -17,7 +17,7 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS
+from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ class DesignerAgent:
         templates_dir = os.path.join(
             os.path.dirname(os.path.dirname(__file__)), "templates"
         )
-        for lib_file in ("lib_test.h", "lib_test.sh"):
+        for lib_file in TEST_LIB_FILES:
             src = os.path.join(templates_dir, lib_file)
             dst = os.path.join(lib_dir, lib_file)
             if os.path.exists(src):
@@ -160,11 +160,8 @@ class DesignerAgent:
 
     @staticmethod
     def _sanitize_name(name: str) -> str:
-        """将接口名转换为合法的文件名片段"""
-        # 替换 / . 空格等为下划线，去掉连续下划线
-        s = re.sub(r'[^a-zA-Z0-9_]', '_', name)
-        s = re.sub(r'_+', '_', s).strip('_').lower()
-        return s or "unknown"
+        """将接口名转换为合法的文件名片段（委托给 constants 模块）"""
+        return sanitize_name(name)
 
     def _generate_one(
         self,

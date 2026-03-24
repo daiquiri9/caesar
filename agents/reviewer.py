@@ -10,6 +10,13 @@ import os
 import re
 import subprocess
 
+from constants import (
+    FORBIDDEN_TEST_FRAMEWORKS,
+    TEST_CATEGORY_KEYS,
+    TEST_LIB_C_INCLUDE,
+    sanitize_name,
+    test_file_prefix,
+)
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -96,13 +103,11 @@ class ReviewerAgent:
 
         for iface in interfaces.get("interfaces", []):
             iface_name = iface.get("name", "unknown")
-            # 将接口名标准化为文件名片段
-            safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
-            safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
+            safe_name = sanitize_name(iface_name)
 
-            for cat in ("fun", "abn"):
+            for cat in TEST_CATEGORY_KEYS:
                 # 检查是否存在该接口+类型的测试文件
-                prefix = f"test_{safe_name}_{cat}"
+                prefix = test_file_prefix(safe_name, cat)
                 has_code = any(
                     f.startswith(prefix) and f.endswith((".c", ".sh"))
                     for f in test_files
@@ -209,10 +214,7 @@ class ReviewerAgent:
                 }
 
             # 检查是否使用了外部测试框架
-            forbidden_includes = [
-                "CUnit", "check.h", "cmocka.h", "criterion",
-                "unity.h", "greatest.h", "munit.h",
-            ]
+            forbidden_includes = FORBIDDEN_TEST_FRAMEWORKS
             for lib in forbidden_includes:
                 if lib in content:
                     return {
@@ -224,7 +226,7 @@ class ReviewerAgent:
                     }
 
             # 检查是否使用了共享测试库
-            if '#include "../lib/lib_test.h"' not in content:
+            if TEST_LIB_C_INCLUDE not in content:
                 # 检查是否自己定义了 TEST_ASSERT（造轮子）
                 if "#define TEST_ASSERT" in content or "#define TEST_START" in content:
                     return {
