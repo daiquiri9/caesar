@@ -97,6 +97,10 @@ class Orchestrator:
 
         # === 阶段 2: 循环 designer → reviewer → runner ===
         feedback = state.get("feedback")
+        # 基础设施错误（如 Docker 构建失败）不应传回 Designer
+        if feedback:
+            feedback = [f for f in feedback if f.get("type") != "infra_error"]
+            feedback = feedback or None
         all_test_files = state.get("test_files", [])
 
         for round_num in range(start_round + 1, self.max_rounds + 1):
