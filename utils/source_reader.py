@@ -471,13 +471,37 @@ def extract_interfaces_structural(project_path: str) -> dict:
             elif sym_type == "variable":
                 result["variables"].append(sym)
 
-    # 过滤 static 函数
+    # --- 过滤非公开函数 ---
     all_funcs = len(result["functions"])
+
+    # 1) 排除 static 函数
     result["functions"] = [f for f in result["functions"] if not f.get("is_static", False)]
+
+    # 2) 排除 __attribute__((visibility("hidden"))) 等内部函数
+    def _is_hidden(func: dict) -> bool:
+        sig = func.get("signature", "")
+        return 'visibility' in sig and 'hidden' in sig
+
+    result["functions"] = [f for f in result["functions"] if not _is_hidden(f)]
+
+    # 3) 只保留 .h 头文件中声明的函数（.c 文件中的非 static 函数是实现细节，不是公开 API）
+    result["functions"] = [f for f in result["functions"] if f.get("file", "").endswith(".h")]
+
+    # 4) 排除非库目录（tests/progs/contrib/examples 等不属于库公开 API）
+    _NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc", "docs"}
+
+    def _in_non_lib_dir(func: dict) -> bool:
+        fpath = func.get("file", "")
+        parts = fpath.replace("\\", "/").split("/")
+        return bool(_NON_LIB_DIRS.intersection(parts))
+
+    result["functions"] = [f for f in result["functions"] if not _in_non_lib_dir(f)]
+
     public_funcs = len(result["functions"])
 
     logger.info(
-        f"结构化提取完成: {public_funcs}/{all_funcs} 公开函数 (已过滤 static), "
+        f"结构化提取完成: {public_funcs}/{all_funcs} 公开函数 "
+        f"(过滤: static + hidden + .c实现 + 非库目录), "
         f"{len(result['structs'])} 结构体, "
         f"{len(result['macros'])} 宏, "
         f"{len(result['enums'])} 枚举"
