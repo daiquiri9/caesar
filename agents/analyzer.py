@@ -8,6 +8,7 @@ import json
 import logging
 import os
 
+from agents.base import BaseAgent
 from llm_client import LLMClient
 from utils.source_reader import (
     extract_interfaces_structural,
@@ -23,18 +24,12 @@ MAX_SOURCE_FILES_FOR_LLM = 30
 MAX_TOTAL_CHARS_FOR_LLM = 120000
 
 
-class AnalyzerAgent:
+class AnalyzerAgent(BaseAgent):
     """接口提取 Agent"""
 
     def __init__(self, llm: LLMClient, prompts_dir: str):
-        self.llm = llm
-        self.prompts_dir = prompts_dir
+        super().__init__(llm, prompts_dir)
         self._system_prompt = self._load_prompt("analyzer.md")
-
-    def _load_prompt(self, filename: str) -> str:
-        path = os.path.join(self.prompts_dir, filename)
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
 
     def run(self, project_path: str, output_dir: str) -> dict:
         """执行接口分析

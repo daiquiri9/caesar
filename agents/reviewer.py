@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 
+from agents.base import BaseAgent
 from constants import (
     FORBIDDEN_TEST_FRAMEWORKS,
     TEST_CATEGORY_KEYS,
@@ -23,19 +24,13 @@ from llm_client import LLMClient
 logger = logging.getLogger(__name__)
 
 
-class ReviewerAgent:
+class ReviewerAgent(BaseAgent):
     """测试用例审查 Agent"""
 
     def __init__(self, llm: LLMClient, prompts_dir: str):
-        self.llm = llm
-        self.prompts_dir = prompts_dir
+        super().__init__(llm, prompts_dir)
         self._text_prompt = self._load_prompt("reviewer_text.md")
         self._code_prompt = self._load_prompt("reviewer_code.md")
-
-    def _load_prompt(self, filename: str) -> str:
-        path = os.path.join(self.prompts_dir, filename)
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
 
     def run(self, interfaces: dict, test_dir: str) -> dict:
         """执行审查

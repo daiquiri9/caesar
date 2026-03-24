@@ -17,6 +17,7 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from agents.base import BaseAgent
 from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
 from llm_client import LLMClient
 
@@ -26,21 +27,15 @@ logger = logging.getLogger(__name__)
 DEFAULT_CONCURRENCY = 1
 
 
-class DesignerAgent:
+class DesignerAgent(BaseAgent):
     """测试用例生成 Agent"""
 
     def __init__(self, llm: LLMClient, prompts_dir: str, concurrency: int = DEFAULT_CONCURRENCY):
-        self.llm = llm
-        self.prompts_dir = prompts_dir
+        super().__init__(llm, prompts_dir)
         self.concurrency = max(1, concurrency)
         self._system_prompt = self._load_prompt("designer.md")
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
-
-    def _load_prompt(self, filename: str) -> str:
-        path = os.path.join(self.prompts_dir, filename)
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
 
     def run(
         self,
