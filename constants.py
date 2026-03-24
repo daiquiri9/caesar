@@ -39,6 +39,19 @@ TIMEOUT_DOCKER_BUILD = 600      # docker build
 TIMEOUT_DOCKER_CLEANUP = 30     # docker rmi 清理
 TIMEOUT_SHELL_SYNTAX = 10       # bash -n 语法检查
 
+# ============================================================
+# 源码解析配置
+# ============================================================
+SOURCE_EXTENSIONS = {".c", ".h"}
+BUILD_FILES = {"Makefile", "Makefile.in", "CMakeLists.txt", "configure.ac", "meson.build"}
+
+# tree-sitter 提取时排除的非库目录（不含公开 API）
+NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc", "docs"}
+
+# 编译时排除的目录/文件模式（docker_manager 用）
+TEST_DIR_EXCLUDE_PATTERNS = ("_test", "lib")
+TEST_FILE_PREFIX = "test_"
+
 
 # ============================================================
 # 公共工具函数

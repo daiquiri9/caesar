@@ -9,11 +9,11 @@ import os
 import re
 from pathlib import Path
 
+from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXTENSIONS
+
 logger = logging.getLogger(__name__)
 
 # 源码文件扩展名白名单
-SOURCE_EXTENSIONS = {".c", ".h"}
-BUILD_FILES = {"Makefile", "Makefile.in", "CMakeLists.txt", "configure.ac", "meson.build"}
 DOC_EXTENSIONS = {".md", ".txt", ".rst"}
 
 # 单文件最大行数
@@ -488,12 +488,10 @@ def extract_interfaces_structural(project_path: str) -> dict:
     result["functions"] = [f for f in result["functions"] if f.get("file", "").endswith(".h")]
 
     # 4) 排除非库目录（tests/progs/contrib/examples 等不属于库公开 API）
-    _NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc", "docs"}
-
     def _in_non_lib_dir(func: dict) -> bool:
         fpath = func.get("file", "")
         parts = fpath.replace("\\", "/").split("/")
-        return bool(_NON_LIB_DIRS.intersection(parts))
+        return bool(NON_LIB_DIRS.intersection(parts))
 
     result["functions"] = [f for f in result["functions"] if not _in_non_lib_dir(f)]
 
