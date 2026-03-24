@@ -10,70 +10,38 @@ Given the interface specification (from interfaces.json) and optionally previous
 
 - **fun** (功能测试): Verify correct functionality under normal conditions
 - **abn** (可靠性测试): Test error handling, boundary conditions, invalid inputs, resource exhaustion
-- **sec** (安全性测试): Test for security vulnerabilities, privilege escalation, injection, buffer overflow
 
-## Custom Test Framework
+## Shared Test Framework
 
 Do NOT use any third-party test frameworks (no CUnit, no Check, no cmocka, etc.).
-Use this simple embedded test harness in every C test file:
+Do NOT define your own test macros or test functions — use the shared libraries provided below.
 
-```c
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+### C test files: `#include "../lib/lib_test.h"`
 
-static int _test_pass = 0;
-static int _test_fail = 0;
+Available macros (DO NOT redefine these):
+- `TEST_START(name)` — start test suite
+- `TEST_END()` — print results and exit
+- `TEST_ASSERT(expr, msg)` — assert condition
+- `TEST_ASSERT_EQ(a, b, msg)` — assert equal
+- `TEST_ASSERT_NEQ(a, b, msg)` — assert not equal
+- `TEST_ASSERT_STR_EQ(a, b, msg)` — assert string equal
+- `TEST_ASSERT_NULL(a, msg)` — assert NULL
+- `TEST_ASSERT_NOT_NULL(a, msg)` — assert not NULL
 
-#define TEST_ASSERT(expr, msg) do { \
-    if (expr) { \
-        _test_pass++; \
-        printf("  PASS: %s\n", msg); \
-    } else { \
-        _test_fail++; \
-        printf("  FAIL: %s (at %s:%d)\n", msg, __FILE__, __LINE__); \
-    } \
-} while(0)
+### Shell test files: `source "$(dirname "$0")/../lib/lib_test.sh"`
 
-#define TEST_ASSERT_EQ(a, b, msg) TEST_ASSERT((a) == (b), msg)
-#define TEST_ASSERT_NEQ(a, b, msg) TEST_ASSERT((a) != (b), msg)
-#define TEST_ASSERT_STR_EQ(a, b, msg) TEST_ASSERT(strcmp((a),(b)) == 0, msg)
-#define TEST_ASSERT_NULL(a, msg) TEST_ASSERT((a) == NULL, msg)
-#define TEST_ASSERT_NOT_NULL(a, msg) TEST_ASSERT((a) != NULL, msg)
-
-#define TEST_BEGIN(name) printf("[TEST] %s\n", name)
-#define TEST_END() do { \
-    printf("\nResults: %d passed, %d failed\n", _test_pass, _test_fail); \
-    return (_test_fail > 0) ? 1 : 0; \
-} while(0)
-```
-
-For shell scripts, use this pattern:
-```bash
-#!/bin/bash
-PASS=0
-FAIL=0
-test_assert() {
-    local desc="$1"; shift
-    if "$@" >/dev/null 2>&1; then
-        PASS=$((PASS+1))
-        echo "  PASS: $desc"
-    else
-        FAIL=$((FAIL+1))
-        echo "  FAIL: $desc"
-    fi
-}
-test_end() {
-    echo ""
-    echo "Results: $PASS passed, $FAIL failed"
-    [ $FAIL -eq 0 ] && exit 0 || exit 1
-}
-```
+Available functions (DO NOT redefine these):
+- `test_start "name"` — start test suite
+- `assert_eq actual expected "msg"` — assert equal
+- `assert_ok command args...` — assert command succeeds
+- `assert_fail command args...` — assert command fails
+- `assert_contains output "pattern" "msg"` — assert pattern in output
+- `test_end` — print results and exit
 
 ## Text Test Case Format (Markdown)
 
 ```markdown
-# 测试用例: test_[project]_[fun|abn|sec].NNN
+# 测试用例: test_[project]_[interface]_[fun|abn].NNN
 
 ## 测试目标
 [What is being tested]
@@ -92,7 +60,7 @@ test_end() {
 - [Expected outcome]
 
 ## 用例类型
-[功能测试 (fun) | 可靠性测试 (abn) | 安全性测试 (sec)]
+[功能测试 (fun) | 可靠性测试 (abn)]
 ```
 
 ## Output Format
@@ -103,7 +71,7 @@ You MUST return a valid JSON with this structure:
 {
   "test_cases": [
     {
-      "id": "test_sudo_fun.001",
+      "id": "test_project_interface_fun.001",
       "category": "fun",
       "interface": "interface_name",
       "description": "Brief description",
@@ -118,10 +86,12 @@ You MUST return a valid JSON with this structure:
 
 ## Rules
 
-1. Generate at least one test case per interface for each category (fun/abn/sec)
-2. Use ONLY the embedded test harness above — NO external test frameworks
-3. Keep dependencies minimal — prefer testing via CLI commands or system calls
-4. For CLI tests, prefer shell scripts (.sh); for API/library tests, prefer C code (.c)
-5. Each test file must be self-contained and independently executable
-6. Handle test cleanup (temporary files, processes, etc.) properly
-7. If you receive feedback about issues, fix ONLY the affected test cases and return them
+1. Generate at least one test case per interface for each category (fun/abn)
+2. C files MUST `#include "../lib/lib_test.h"` — never define TEST_ASSERT or similar macros yourself
+3. Shell files MUST `source "$(dirname "$0")/../lib/lib_test.sh"` — never define test functions yourself
+4. Use ONLY the shared test libraries above — NO external test frameworks, NO inline macro definitions
+5. Keep dependencies minimal — prefer testing via CLI commands or system calls
+6. For CLI tests, prefer shell scripts (.sh); for API/library tests, prefer C code (.c)
+7. Each test file must be self-contained and independently executable
+8. Handle test cleanup (temporary files, processes, etc.) properly
+9. If you receive feedback about issues, fix ONLY the affected test cases and return them

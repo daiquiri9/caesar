@@ -1,10 +1,10 @@
 """Designer Agent
 
-基于接口清单生成全量测试用例（fun/abn/sec）。
+基于接口清单生成全量测试用例（fun/abn）。
 生成文本用例 (.md) 和自动化用例 (.c/.sh)，一一对应。
 
 策略：
-  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型(fun/abn/sec)
+  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型(fun/abn)
   - 支持并发调用 LLM，通过 config.designer.concurrency 控制并发数
   - 避免单次返回大 JSON 被 max_tokens 截断
 """
@@ -176,7 +176,7 @@ class DesignerAgent:
         iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
         iface_name = interface.get("name", "unknown")
         safe_name = self._sanitize_name(iface_name)
-        cat_desc = {"fun": "功能测试", "abn": "可靠性/异常测试", "sec": "安全性测试"}
+        cat_desc = {"fun": "功能测试", "abn": "可靠性/异常测试"}
 
         user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
 
@@ -335,7 +335,7 @@ class DesignerAgent:
   "test_cases": [
     {{
       "id": "用例ID",
-      "category": "fun/abn/sec",
+      "category": "fun/abn",
       "interface": "接口名",
       "description": "修改说明",
       "code_type": "c 或 sh",
@@ -394,7 +394,7 @@ class DesignerAgent:
             写入的文件信息列表
         """
         written = []
-        counters = {"fun": 0, "abn": 0, "sec": 0}
+        counters = {"fun": 0, "abn": 0}
 
         for tc in test_cases:
             tc_id = tc.get("id", "")
