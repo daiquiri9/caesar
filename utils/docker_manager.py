@@ -171,6 +171,13 @@ class DockerManager:
         """
         results = []
 
+        # 自动发现项目源码中的头文件目录，生成 -I 参数
+        abs_test_dir = os.path.abspath(test_dir)
+        workspace_dir = os.path.dirname(abs_test_dir)
+        include_flags = self._discover_include_dirs(workspace_dir)
+        if include_flags:
+            logger.info(f"自动发现头文件目录: {include_flags}")
+
         for tf in test_files:
             filename = tf["filename"]
             file_type = tf.get("type", "c")
@@ -178,7 +185,7 @@ class DockerManager:
             if file_type == "c":
                 # 编译（首次调用时安装额外依赖）
                 basename = os.path.splitext(filename)[0]
-                compile_cmd = f"clang -o {basename} {filename} -Wall -Werror 2>&1"
+                compile_cmd = f"clang -o {basename} {filename} {include_flags} -Wall -Werror 2>&1"
                 compile_result = self.run_command_in_container(
                     test_dir, compile_cmd, extra_packages=extra_packages,
                 )
@@ -226,6 +233,31 @@ class DockerManager:
 
         return results
 
+    def _discover_include_dirs(self, workspace_dir: str) -> str:
+        """扫描 workspace 下所有 .h 文件，收集其所在目录作为 -I 参数
+
+        Args:
+            workspace_dir: 宿主机上的 workspace 目录
+
+        Returns:
+            编译用的 -I 参数字符串，如 "-I /workspace/obmm/src/libobmm"
+        """
+        include_dirs = set()
+        for root, _dirs, files in os.walk(workspace_dir):
+            for f in files:
+                if f.endswith(".h"):
+                    # 转换为容器内路径
+                    rel_path = os.path.relpath(root, workspace_dir)
+                    container_path = f"/workspace/{rel_path}"
+                    include_dirs.add(container_path)
+
+        # 排除测试目录本身
+        include_dirs = {d for d in include_dirs if "_test" not in d and "/lib" not in d}
+
+        if not include_dirs:
+            return ""
+
+        return " ".join(f"-I {d}" for d in sorted(include_dirs))
 
     def cleanup(self):
         """清理测试镜像"""
