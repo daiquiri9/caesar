@@ -103,6 +103,10 @@ class Orchestrator:
             feedback = feedback or None
         all_test_files = state.get("test_files", [])
 
+        # 从 reviewed/runner_error 恢复时，跳过 Reviewer 直接进 Runner
+        restored_phase = state.get("phase", "")
+        skip_reviewer = restored_phase in ("reviewed", "runner_error") and not feedback
+
         for round_num in range(start_round + 1, self.max_rounds + 1):
             logger.info("")
             logger.info("=" * 40)
@@ -165,36 +169,43 @@ class Orchestrator:
                             break
 
             # --- Reviewer ---
-            logger.info("")
-            logger.info("-" * 30)
-            logger.info("Reviewer: 审查测试用例")
-            logger.info("-" * 30)
+            if skip_reviewer:
+                logger.info("")
+                logger.info("-" * 30)
+                logger.info("Reviewer: 跳过（从 reviewed/runner_error 恢复，用例未变更）")
+                logger.info("-" * 30)
+                skip_reviewer = False  # 仅首轮跳过，后续轮正常审查
+            else:
+                logger.info("")
+                logger.info("-" * 30)
+                logger.info("Reviewer: 审查测试用例")
+                logger.info("-" * 30)
 
-            # 备份上一轮的审查报告（供人工对比）
-            prev_report = os.path.join(self.output_dir, "review_report.json")
-            if os.path.isfile(prev_report):
-                backup = f"{prev_report}.{round_num - 1}"
-                os.replace(prev_report, backup)
-                logger.info(f"上一轮审查报告已备份: {os.path.basename(backup)}")
+                # 备份上一轮的审查报告（供人工对比）
+                prev_report = os.path.join(self.output_dir, "review_report.json")
+                if os.path.isfile(prev_report):
+                    backup = f"{prev_report}.{round_num - 1}"
+                    os.replace(prev_report, backup)
+                    logger.info(f"上一轮审查报告已备份: {os.path.basename(backup)}")
 
-            review_result = self.reviewer.run(interfaces, self.output_dir)
+                review_result = self.reviewer.run(interfaces, self.output_dir)
 
-            if review_result["status"] == "fail":
-                issues = review_result.get("issues", [])
-                logger.warning(
-                    f"Reviewer 发现 {len(issues)} 个问题需修复，交回 Designer"
-                )
-                feedback = issues
-                self._save_state({
-                    "interfaces": interfaces,
-                    "current_round": round_num,
-                    "feedback": feedback,
-                    "test_files": all_test_files,
-                    "phase": "review_failed",
-                })
-                continue
+                if review_result["status"] == "fail":
+                    issues = review_result.get("issues", [])
+                    logger.warning(
+                        f"Reviewer 发现 {len(issues)} 个问题需修复，交回 Designer"
+                    )
+                    feedback = issues
+                    self._save_state({
+                        "interfaces": interfaces,
+                        "current_round": round_num,
+                        "feedback": feedback,
+                        "test_files": all_test_files,
+                        "phase": "review_failed",
+                    })
+                    continue
 
-            logger.info("Reviewer 审查通过")
+                logger.info("Reviewer 审查通过")
 
             # --- Runner ---
             logger.info("")
