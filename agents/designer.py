@@ -12,6 +12,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -159,7 +160,6 @@ class DesignerAgent:
     @staticmethod
     def _sanitize_name(name: str) -> str:
         """将接口名转换为合法的文件名片段"""
-        import re
         # 替换 / . 空格等为下划线，去掉连续下划线
         s = re.sub(r'[^a-zA-Z0-9_]', '_', name)
         s = re.sub(r'_+', '_', s).strip('_').lower()

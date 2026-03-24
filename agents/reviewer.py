@@ -7,6 +7,7 @@
 import json
 import logging
 import os
+import re
 import subprocess
 
 from llm_client import LLMClient
@@ -96,7 +97,6 @@ class ReviewerAgent:
         for iface in interfaces.get("interfaces", []):
             iface_name = iface.get("name", "unknown")
             # 将接口名标准化为文件名片段
-            import re
             safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
             safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
 

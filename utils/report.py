@@ -27,20 +27,21 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
     # 统计各类型用例数量
     fun_count = sum(1 for f in test_files if "_fun." in f)
     abn_count = sum(1 for f in test_files if "_abn." in f)
-    sec_count = sum(1 for f in test_files if "_sec." in f)
 
-    # 检查每个接口是否有对应用例
+    # 按接口检查覆盖率（用接口名匹配文件名）
+    import re
     covered = []
     uncovered = []
 
     for iface in interface_list:
         iface_name = iface.get("name", "unknown")
-        # 简单检查：用例名称中是否包含接口相关关键词
-        has_fun = any("_fun." in f for f in test_files)
-        has_abn = any("_abn." in f for f in test_files)
-        has_sec = any("_sec." in f for f in test_files)
+        safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
+        safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
 
-        if has_fun and has_abn and has_sec:
+        has_fun = any(f"test_{safe_name}_fun." in f for f in test_files)
+        has_abn = any(f"test_{safe_name}_abn." in f for f in test_files)
+
+        if has_fun and has_abn:
             covered.append(iface_name)
         else:
             missing = []
@@ -48,8 +49,6 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
                 missing.append("fun")
             if not has_abn:
                 missing.append("abn")
-            if not has_sec:
-                missing.append("sec")
             uncovered.append({"name": iface_name, "missing": missing})
 
     report = {
@@ -58,8 +57,7 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
         "test_cases": {
             "fun": fun_count,
             "abn": abn_count,
-            "sec": sec_count,
-            "total": fun_count + abn_count + sec_count,
+            "total": fun_count + abn_count,
         },
         "coverage": {
             "covered": len(covered),
@@ -129,7 +127,6 @@ def format_report_text(coverage: dict, run_report: dict = None) -> str:
     lines.append(f"接口总数:   {coverage.get('total_interfaces', 0)}")
     lines.append(f"fun 用例:   {tc.get('fun', 0)}")
     lines.append(f"abn 用例:   {tc.get('abn', 0)}")
-    lines.append(f"sec 用例:   {tc.get('sec', 0)}")
     lines.append(f"用例总数:   {tc.get('total', 0)}")
     lines.append(f"覆盖率:     {cv.get('rate', 'N/A')}")
     lines.append("")

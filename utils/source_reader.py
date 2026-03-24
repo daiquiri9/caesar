@@ -106,7 +106,8 @@ def _read_file_truncated(filepath: str) -> str:
             content += f"\n/* ... 文件截断，共 {len(lines)} 行，仅显示前 {MAX_LINES_PER_FILE} 行 */\n"
             return content
         return "".join(lines)
-    except Exception:
+    except Exception as e:
+        logger.warning(f"读取文件失败 {filepath}: {e}")
         return ""
 
 

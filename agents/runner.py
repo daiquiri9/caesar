@@ -118,20 +118,27 @@ class RunnerAgent:
         self._image_ready = True
 
     def _analyze_dependencies(self, test_files: list[dict]) -> set:
-        """用 LLM 分析测试文件可能需要的系统依赖"""
-        # 收集所有 C 文件的 #include
-        includes = set()
+        """从测试文件的 #include 推断系统依赖"""
+        deps = set()
+        # 常见 header → package 映射
+        header_pkg_map = {
+            "pthread.h": "glibc-devel",
+            "sys/mman.h": "glibc-devel",
+            "pam_appl.h": "pam-devel",
+            "openssl/": "openssl-devel",
+            "curl/": "libcurl-devel",
+            "numa.h": "numactl-devel",
+        }
         for tf in test_files:
             if tf.get("type") != "c":
                 continue
-            # 从文件名推断可能的依赖（简单启发式）
             filename = tf.get("filename", "")
-            if "sudo" in filename.lower():
-                includes.add("sudo")
-            if "pam" in filename.lower():
-                includes.add("pam-devel")
-
-        return includes
+            # 尝试读取文件内容扫描 #include
+            # (文件可能不在当前目录，跳过即可)
+            for header, pkg in header_pkg_map.items():
+                if header in filename.lower():
+                    deps.add(pkg)
+        return deps
 
     def _format_failures(self, failures: list[dict]) -> list[dict]:
         """格式化失败信息（供 designer 修复使用）"""

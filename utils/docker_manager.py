@@ -92,13 +92,16 @@ class DockerManager:
         pkg_str = " ".join(extra_packages)
         extended = base_content.rstrip() + f"\n\n# 项目特定依赖 (由 runner agent 动态添加)\nRUN yum install -y {pkg_str} && yum clean all\n"
 
-        # 写入临时文件
-        ext_path = base_dockerfile.replace(".oetest", ".extended")
-        with open(ext_path, "w") as f:
-            f.write(extended)
+        # 写入临时文件（与 base 同目录以确保 docker build context 正确）
+        fd = tempfile.NamedTemporaryFile(
+            mode="w", suffix=".Dockerfile", dir=os.path.dirname(base_dockerfile),
+            delete=False,
+        )
+        fd.write(extended)
+        fd.close()
 
         logger.info(f"生成扩展 Dockerfile，额外包: {pkg_str}")
-        return ext_path
+        return fd.name
 
     def run_command_in_container(
         self,

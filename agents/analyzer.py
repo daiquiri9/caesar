@@ -68,7 +68,11 @@ class AnalyzerAgent:
 
         # 5. 调用 LLM
         logger.info("[Analyzer] 调用 LLM 提取接口...")
-        interfaces = self.llm.chat_json(messages)
+        try:
+            interfaces = self.llm.chat_json(messages)
+        except Exception as e:
+            logger.error(f"[Analyzer] LLM 接口提取失败: {e}")
+            interfaces = {"interfaces": []}
 
         # 6. 补充 project name
         if "project" not in interfaces:
