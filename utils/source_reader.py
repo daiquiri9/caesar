@@ -392,11 +392,13 @@ def _parse_c_file_fallback(filepath: str) -> list[dict]:
             re.MULTILINE,
         )
         for m in func_pattern.finditer(content):
+            sig = m.group(0).rstrip("{").strip()
             symbols.append({
                 "type": "function",
                 "name": m.group(2),
                 "return_type": m.group(1).strip(),
-                "signature": m.group(0).rstrip("{").strip(),
+                "signature": sig,
+                "is_static": sig.lstrip().startswith("static"),
                 "line": content[:m.start()].count("\n") + 1,
                 "is_definition": True,
             })
