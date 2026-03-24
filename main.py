@@ -30,12 +30,19 @@ def setup_logging(config: dict):
     log_dir = log_cfg.get("dir", "logs")
     os.makedirs(log_dir, exist_ok=True)
 
+    from logging.handlers import RotatingFileHandler
+
     # 同时输出到文件和控制台
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         handlers=[
-            logging.FileHandler(os.path.join(log_dir, "ctest-gen.log"), encoding="utf-8"),
+            RotatingFileHandler(
+                os.path.join(log_dir, "ctest-gen.log"),
+                maxBytes=10 * 1024 * 1024,  # 10MB
+                backupCount=5,
+                encoding="utf-8",
+            ),
             logging.StreamHandler(sys.stdout),
         ],
     )

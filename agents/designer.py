@@ -241,7 +241,7 @@ class DesignerAgent:
 ## 检查项
 1. 语法错误（代码是否完整、括号是否闭合、字符串是否正确）
 2. 逻辑错误（断言是否真正验证了测试目标、是否有假通过）
-3. C 代码：不使用第三方框架，只用自定义 TEST_ASSERT 宏
+3. C 代码：必须 #include "../lib/lib_test.h"，不使用第三方框架，不自定义 TEST_ASSERT 等宏
 4. Shell 脚本：变量引号、trap 清理、set -e
 5. 代码完整性（不能有截断、不完整的函数）
 
@@ -327,7 +327,7 @@ class DesignerAgent:
 ## 要求
 1. 修复所有指出的问题
 2. 返回修复后的完整代码
-3. 必须使用自定义 TEST_ASSERT 宏，不使用任何第三方测试框架
+3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数
 
 返回 JSON:
 ```json
@@ -379,11 +379,39 @@ class DesignerAgent:
             for filename, issues in files_to_fix.items():
                 fix_one_file(filename, issues)
 
-        # 处理通用问题（无特定文件的反馈）
+        # 处理通用问题（无特定文件的反馈，如覆盖性 gap）
         if generic_issues and not files_to_fix:
-            logger.info(f"[Designer] 处理 {len(generic_issues)} 个通用问题，全量重新生成")
+            logger.info(f"[Designer] 处理 {len(generic_issues)} 个通用问题")
             interface_list = interfaces.get("interfaces", [])
-            return self._generate_all(project_name, interface_list, output_dir)
+
+            # 从 feedback 提取需要生成的接口+类型
+            tasks_to_gen = []
+            for issue in generic_issues:
+                iface_name = issue.get("interface", "")
+                # 从 detail 推断缺少的类型
+                detail = issue.get("detail", "")
+                for cat in ("fun", "abn"):
+                    if cat in detail:
+                        # 找到对应接口
+                        for iface in interface_list:
+                            if iface.get("name") == iface_name:
+                                tasks_to_gen.append((iface, cat))
+                                break
+
+            if tasks_to_gen:
+                logger.info(f"[Designer] 定向生成 {len(tasks_to_gen)} 个缺失用例")
+                for iface, cat in tasks_to_gen:
+                    try:
+                        written = self._generate_one(
+                            project_name, iface, cat, output_dir
+                        )
+                        all_written.extend(written)
+                    except Exception as e:
+                        logger.error(f"[Designer] 生成失败: {iface.get('name')}/{cat}: {e}")
+            else:
+                # 无法定位具体缺失，退回全量生成
+                logger.info("[Designer] 无法定位缺失用例，全量重新生成")
+                return self._generate_all(project_name, interface_list, output_dir)
 
         return all_written
 

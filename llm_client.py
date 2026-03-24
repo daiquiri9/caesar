@@ -35,7 +35,7 @@ class LLMClient:
         temperature: float | None = None,
         max_tokens: int | None = None,
         expect_json: bool = False,
-    ) -> str:
+    ) -> tuple[str, bool]:
         """发送消息并获取 LLM 回复
 
         Args:

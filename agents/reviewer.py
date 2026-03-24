@@ -89,35 +89,50 @@ class ReviewerAgent:
         return result
 
     def _check_coverage(self, interfaces: dict, test_dir: str) -> dict:
-        """覆盖性检查：对照接口清单检查用例完整性"""
-        # 收集已有测试文件
-        test_files = self._list_test_files(test_dir)
+        """覆盖性检查：纯 Python 文件名匹配，不依赖 LLM"""
+        test_files = set(self._list_test_files(test_dir))
+        issues = []
 
-        interfaces_text = json.dumps(
-            interfaces.get("interfaces", []), ensure_ascii=False, indent=2
-        )
-        files_text = json.dumps(test_files, ensure_ascii=False, indent=2)
+        for iface in interfaces.get("interfaces", []):
+            iface_name = iface.get("name", "unknown")
+            # 将接口名标准化为文件名片段
+            import re
+            safe_name = re.sub(r'[^a-zA-Z0-9_]', '_', iface_name)
+            safe_name = re.sub(r'_+', '_', safe_name).strip('_').lower()
 
-        user_message = f"""请检查以下测试用例是否完整覆盖了所有接口。
+            for cat in ("fun", "abn"):
+                # 检查是否存在该接口+类型的测试文件
+                prefix = f"test_{safe_name}_{cat}"
+                has_code = any(
+                    f.startswith(prefix) and f.endswith((".c", ".sh"))
+                    for f in test_files
+                )
+                if not has_code:
+                    issues.append({
+                        "type": "coverage_gap",
+                        "severity": "high",
+                        "interface": iface_name,
+                        "detail": f"接口 {iface_name} 缺少 {cat} 类型测试用例",
+                        "suggestion": f"为 {iface_name} 生成 {cat} 类型的测试用例",
+                    })
 
-## 接口清单
+        # 检查 .md 是否有对应的 .c/.sh
+        for f in test_files:
+            if f.endswith(".md"):
+                base = f[:-3]  # 去掉 .md
+                has_code = any(
+                    (base + ext) in test_files for ext in (".c", ".sh")
+                )
+                if not has_code:
+                    issues.append({
+                        "type": "missing_pair",
+                        "severity": "medium",
+                        "file": f,
+                        "detail": f"{f} 没有对应的 .c 或 .sh 文件",
+                        "suggestion": "生成对应的自动化测试代码",
+                    })
 
-{interfaces_text}
-
-## 当前测试文件列表
-
-{files_text}
-
-请按照要求的 JSON 格式返回审查结果。重点检查：
-1. 每个接口是否都有 fun、abn、sec 三类用例
-2. 每个 .md 文件是否都有对应的 .c 或 .sh 文件
-"""
-        messages = [
-            {"role": "system", "content": self._text_prompt},
-            {"role": "user", "content": user_message},
-        ]
-
-        return self.llm.chat_json(messages)
+        return {"status": "pass" if not issues else "fail", "issues": issues}
 
     def _check_syntax(self, test_dir: str) -> list[dict]:
         """静态语法检查（bash -n for shell, 基本检查 for C）"""
