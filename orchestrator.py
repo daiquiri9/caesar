@@ -313,10 +313,12 @@ class Orchestrator:
         return {}
 
     def _save_state(self, state: dict):
-        """保存当前运行状态"""
+        """保存当前运行状态（原子写入：先写临时文件再 rename，防止中途 kill 导致损坏）"""
         os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
-        with open(self.state_file, "w", encoding="utf-8") as f:
+        tmp_path = self.state_file + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, self.state_file)
 
     def _save_checkpoint(
         self,
