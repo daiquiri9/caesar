@@ -21,6 +21,7 @@ from constants import (
     test_file_prefix,
 )
 from llm_client import LLMClient
+from models import ReviewIssue, ReviewReport
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +42,11 @@ class ReviewerAgent(BaseAgent):
             test_dir: 测试用例目录
 
         Returns:
-            审查报告 {"status": "pass"|"fail", "issues": [...]}
+            审查报告 dict (ReviewReport.to_dict())
         """
         logger.info("[Reviewer] 开始审查测试用例...")
 
-        all_issues = []
+        all_issues: list[dict] = []
 
         # 阶段 1: 覆盖性检查（LLM）
         logger.info("[Reviewer] 阶段 1: 覆盖性检查")
@@ -69,17 +70,17 @@ class ReviewerAgent(BaseAgent):
 
         # 判断是否通过：所有 high/medium 问题都需要修复
         high_medium = [
-            i for i in all_issues
+            ReviewIssue.from_dict(i) for i in all_issues
             if i.get("severity", "medium") in ("high", "medium")
         ]
         status = "pass" if len(high_medium) == 0 else "fail"
 
-        result = {
-            "status": status,
-            "total_issues": len(all_issues),
-            "high_medium_issues": len(high_medium),
-            "issues": high_medium,  # 只把需要修的问题交给 Designer
-        }
+        report = ReviewReport(
+            status=status,
+            total_issues=len(all_issues),
+            high_medium_issues=len(high_medium),
+            issues=high_medium,
+        )
 
         logger.info(
             f"[Reviewer] 审查完成: {status.upper()} "
@@ -87,6 +88,7 @@ class ReviewerAgent(BaseAgent):
         )
 
         # 保存审查报告
+        result = report.to_dict()
         report_path = os.path.join(test_dir, "review_report.json")
         with open(report_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
