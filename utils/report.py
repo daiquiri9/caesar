@@ -9,7 +9,7 @@ import os
 import re
 from datetime import datetime
 
-from constants import TEST_CATEGORY_KEYS, sanitize_name, test_file_prefix
+from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, sanitize_name, test_file_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +124,8 @@ def format_report_text(coverage: dict, run_report: dict = None) -> str:
     tc = coverage.get("test_cases", {})
     cv = coverage.get("coverage", {})
     lines.append(f"接口总数:   {coverage.get('total_interfaces', 0)}")
-    lines.append(f"fun 用例:   {tc.get('fun', 0)}")
-    lines.append(f"abn 用例:   {tc.get('abn', 0)}")
+    for cat_key, cat_label in TEST_CATEGORIES.items():
+        lines.append(f"{cat_key} 用例:   {tc.get(cat_key, 0)}  ({cat_label})")
     lines.append(f"用例总数:   {tc.get('total', 0)}")
     lines.append(f"覆盖率:     {cv.get('rate', 'N/A')}")
     lines.append("")
