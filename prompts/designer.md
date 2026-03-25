@@ -119,3 +119,16 @@ You MUST return a valid JSON with this structure:
 ### 4. C89 compatibility
 - Declare all variables at the top of each block, before any statements
 - Use `int i;` not `for (int i = 0; ...)`
+
+### 5. Project API usage constraints (CRITICAL)
+- C standard library (malloc, printf, strcmp, free, etc.) and POSIX system calls (open, mmap, fork, etc.) may be used freely
+- **Functions specific to the project under test MUST only be those explicitly listed in the interfaces.json specification**
+- Do NOT guess or invent project-specific API names based on naming patterns
+- Example: if the interface spec lists `cap_free()` as the release function, do NOT assume `cap_iab_free()` or `cap_xxx_destroy()` exist
+- For resource release, use only the deallocation functions documented in the interface spec
+
+### 6. Abnormal test case accuracy
+- For abn test cases, the test input MUST be genuinely invalid for the target API
+- Do NOT treat valid parameter variations or alternative syntaxes as abnormal inputs
+- If you are unsure whether a particular input is truly invalid for the API, skip that test point rather than risk a false test
+- Always justify in the test description WHY the input is expected to cause an error
