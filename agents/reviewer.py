@@ -69,11 +69,7 @@ class ReviewerAgent(BaseAgent):
         logger.info(f"[Reviewer] 代码检查: {len(code_issues)} 个问题")
 
         # 判断是否通过：所有 high/medium 问题都需要修复
-        # 防御: LLM 偶尔返回嵌套 list 而非 dict，过滤掉
-        valid_issues = [i for i in all_issues if isinstance(i, dict)]
-        if len(valid_issues) != len(all_issues):
-            logger.warning(f"[Reviewer] 过滤掉 {len(all_issues) - len(valid_issues)} 条畸形 issue（非 dict）")
-            all_issues = valid_issues
+        # 注: LLM 畸形数据已在 llm_client._sanitize_json_result() 源头清洗
         high_medium = [
             ReviewIssue.from_dict(i) for i in all_issues
             if i.get("severity", "medium") in ("high", "medium")

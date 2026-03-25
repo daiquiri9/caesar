@@ -142,7 +142,7 @@ class LLMClient:
             result = json.loads(text)
             if was_truncated and isinstance(result, dict):
                 result["_truncated"] = True
-            return result
+            return self._sanitize_json_result(result)
         except json.JSONDecodeError:
             pass
 
@@ -154,7 +154,7 @@ class LLMClient:
                 result = json.loads(text[start : end + 1])
                 if was_truncated and isinstance(result, dict):
                     result["_truncated"] = True
-                return result
+                return self._sanitize_json_result(result)
             except json.JSONDecodeError:
                 pass
 
@@ -163,7 +163,7 @@ class LLMClient:
         end = text.rfind("]")
         if start != -1 and end != -1 and end > start:
             try:
-                return {"items": json.loads(text[start : end + 1])}
+                return self._sanitize_json_result({"items": json.loads(text[start : end + 1])})
             except json.JSONDecodeError:
                 pass
 
@@ -178,13 +178,36 @@ class LLMClient:
             logger.info("截断 JSON 修复成功")
             if isinstance(result, dict):
                 result["_truncated"] = True
-            return result
+            return self._sanitize_json_result(result)
         except json.JSONDecodeError:
             pass
 
         raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{content[:500]}")
 
     @staticmethod
+    def _sanitize_json_result(data) -> dict:
+        """展平 LLM 返回 JSON 中的嵌套 list，过滤非 dict 元素。
+
+        LLM 偶尔返回 {"issues": [[{...}, {...}]]} 而非 {"issues": [{...}, {...}]}，
+        此方法在源头统一清洗，下游 Agent 无需各自防御。
+        """
+        if not isinstance(data, dict):
+            return data
+        for key, value in data.items():
+            if isinstance(value, list):
+                flat: list[dict] = []
+                for item in value:
+                    if isinstance(item, dict):
+                        flat.append(item)
+                    elif isinstance(item, list):
+                        flat.extend(x for x in item if isinstance(x, dict))
+                if len(flat) != len(value):
+                    logger.warning(
+                        f"LLM 返回字段 '{key}' 含畸形数据，已清洗: {len(value)} → {len(flat)}"
+                    )
+                data[key] = flat
+        return data
+
     def _repair_truncated_json(text: str) -> str:
         """尝试修复被截断的 JSON（关闭未闭合的括号）"""
         # 统计未闭合的括号
