@@ -150,10 +150,6 @@ class DesignerAgent(BaseAgent):
                     os.chmod(dst, 0o755)
         logger.info(f"[Designer] 公共测试库已部署到 {lib_dir}")
 
-    @staticmethod
-    def _sanitize_name(name: str) -> str:
-        """将接口名转换为合法的文件名片段（委托给 constants 模块）"""
-        return sanitize_name(name)
 
     def _generate_one(
         self,
@@ -165,7 +161,7 @@ class DesignerAgent(BaseAgent):
         """为单个接口的单个类型生成测试用例（1 次 LLM 调用 + 1 次即时审查）"""
         iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
         iface_name = interface.get("name", "unknown")
-        safe_name = self._sanitize_name(iface_name)
+        safe_name = sanitize_name(iface_name)
         cat_desc = TEST_CATEGORIES
 
         user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
