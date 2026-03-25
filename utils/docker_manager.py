@@ -9,7 +9,13 @@ import os
 import subprocess
 import time
 
-from constants import TIMEOUT_DOCKER_BUILD, TIMEOUT_DOCKER_CLEANUP, TIMEOUT_DOCKER_INSPECT
+from constants import (
+    TIMEOUT_DOCKER_BUILD,
+    TIMEOUT_DOCKER_CLEANUP,
+    TIMEOUT_DOCKER_INSPECT,
+    TEST_DIR_EXCLUDE_PATTERNS,
+    TEST_FILE_PREFIX,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +276,10 @@ class DockerManager:
                     include_dirs.add(container_path)
 
         # 排除测试目录本身
-        include_dirs = {d for d in include_dirs if "_test" not in d and "/lib" not in d}
+        include_dirs = {
+            d for d in include_dirs
+            if not any(pat in d for pat in TEST_DIR_EXCLUDE_PATTERNS)
+        }
 
         if not include_dirs:
             return ""
@@ -290,10 +299,10 @@ class DockerManager:
         for root, _dirs, files in os.walk(workspace_dir):
             # 跳过测试目录和公共库目录
             rel_root = os.path.relpath(root, workspace_dir)
-            if "_test" in rel_root or rel_root == "lib":
+            if any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS):
                 continue
             for f in files:
-                if f.endswith(".c") and not f.startswith("test_"):
+                if f.endswith(".c") and not f.startswith(TEST_FILE_PREFIX):
                     container_path = f"/workspace/{rel_root}/{f}"
                     source_files.append(container_path)
 
