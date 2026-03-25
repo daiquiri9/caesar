@@ -10,6 +10,7 @@ import os
 
 from constants import DOCKER_BASE_PACKAGES, HEADER_PKG_MAP
 from llm_client import LLMClient
+from models import TestResult, RunReport
 from utils.docker_manager import DockerManager
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ class RunnerAgent:
             test_files: 测试文件列表 [{"filename": "...", "type": "c|sh", "dependencies": [...]}]
 
         Returns:
-            执行报告 {"status": "pass"|"fail", "results": [...], "failures": [...]}
+            执行报告 dict (RunReport.to_dict())
         """
         logger.info(f"[Runner] 开始执行测试，共 {len(test_files)} 个文件")
 
@@ -49,36 +50,37 @@ class RunnerAgent:
 
         if not executable_files:
             logger.warning("[Runner] 没有可执行的测试文件")
-            return {"status": "pass", "results": [], "failures": []}
+            return RunReport(status="pass").to_dict()
 
         # 3. 执行测试
         logger.info(f"[Runner] 执行 {len(executable_files)} 个测试文件...")
-        results = self.docker.run_tests(test_dir, executable_files, extra_packages=self._extra_packages or None)
+        raw_results = self.docker.run_tests(test_dir, executable_files, extra_packages=self._extra_packages or None)
 
         # 4. 汇总结果
-        failures = [r for r in results if not r.get("success", False)]
-        status = "pass" if len(failures) == 0 else "fail"
+        results = [TestResult.from_dict(r) for r in raw_results]
+        raw_failures = [r for r in raw_results if not r.get("success", False)]
+        status = "pass" if not raw_failures else "fail"
 
-        report = {
-            "status": status,
-            "total": len(results),
-            "passed": len(results) - len(failures),
-            "failed": len(failures),
-            "results": results,
-            "failures": self._format_failures(failures),
-        }
+        report = RunReport(status=status, results=results)
+
+        # 构建返回 dict（附加 formatted failures 供 Designer 使用）
+        result = report.to_dict()
+        result["total"] = len(results)
+        result["passed"] = report.passed
+        result["failed"] = report.failed
+        result["failures"] = self._format_failures(raw_failures)
 
         logger.info(
             f"[Runner] 执行完成: {status.upper()} "
-            f"({report['passed']}/{report['total']} 通过)"
+            f"({report.passed}/{len(results)} 通过)"
         )
 
         # 保存执行报告
         report_path = os.path.join(test_dir, "run_report.json")
         with open(report_path, "w", encoding="utf-8") as f:
-            json.dump(report, f, ensure_ascii=False, indent=2)
+            json.dump(result, f, ensure_ascii=False, indent=2)
 
-        return report
+        return result
 
     def _prepare_image(self, test_files: list[dict]):
         """准备测试镜像（识别依赖并构建）"""
