@@ -7,7 +7,7 @@
 import logging
 import os
 import re
-from pathlib import Path
+
 
 from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXTENSIONS
 
