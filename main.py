@@ -81,7 +81,11 @@ def main():
 
     # 启动编排器
     orchestrator = Orchestrator(project_path, config)
-    success = orchestrator.run()
+    try:
+        success = orchestrator.run()
+    except Exception:
+        logger.exception("Pipeline 异常退出")
+        sys.exit(2)
 
     sys.exit(0 if success else 1)
 
