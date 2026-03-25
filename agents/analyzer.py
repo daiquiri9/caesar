@@ -11,6 +11,7 @@ import os
 from agents.base import BaseAgent
 from constants import LLM_MAX_SOURCE_FILES, LLM_MAX_TOTAL_CHARS
 from llm_client import LLMClient
+from models import InterfaceCatalog
 from utils.source_reader import (
     extract_interfaces_structural,
     get_project_summary,
@@ -60,14 +61,16 @@ class AnalyzerAgent(BaseAgent):
         # 5. 调用 LLM
         logger.info("[Analyzer] 调用 LLM 提取接口...")
         try:
-            interfaces = self.llm.chat_json(messages)
+            raw = self.llm.chat_json(messages)
         except Exception as e:
             logger.error(f"[Analyzer] LLM 接口提取失败: {e}")
-            interfaces = {"interfaces": []}
+            raw = {"interfaces": []}
 
-        # 6. 补充 project name
-        if "project" not in interfaces:
-            interfaces["project"] = project_name
+        # 6. 类型化校验 + 补充 project name
+        if "project" not in raw:
+            raw["project"] = project_name
+        catalog = InterfaceCatalog.from_dict(raw)
+        interfaces = catalog.to_dict()
 
         # 7. 保存结果
         os.makedirs(output_dir, exist_ok=True)
@@ -80,8 +83,7 @@ class AnalyzerAgent(BaseAgent):
         with open(structural_path, "w", encoding="utf-8") as f:
             json.dump(structural, f, ensure_ascii=False, indent=2)
 
-        interface_count = len(interfaces.get("interfaces", []))
-        logger.info(f"[Analyzer] 提取完成，共 {interface_count} 个接口")
+        logger.info(f"[Analyzer] 提取完成，共 {len(catalog.interfaces)} 个接口")
         logger.info(f"[Analyzer] 接口清单已保存: {output_path}")
 
         return interfaces
