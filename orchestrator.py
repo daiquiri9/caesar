@@ -160,13 +160,10 @@ class Orchestrator:
                     logger.error(f"Designer 异常: {e}")
                     logger.info("将在下一轮重试...")
                     feedback = [{"type": PHASE_DESIGNER_ERROR, "detail": str(e), "severity": "high"}]
-                    self._save_state({
-                        "interfaces": interfaces,
-                        "current_round": round_num,
-                        "feedback": feedback,
-                        "test_files": all_test_files,
-                        "phase": PHASE_DESIGNER_ERROR,
-                    })
+                    self._save_checkpoint(
+                        PHASE_DESIGNER_ERROR, interfaces, round_num, all_test_files,
+                        feedback=feedback,
+                    )
                     continue
 
             # 合并测试文件列表（去重）
@@ -209,13 +206,10 @@ class Orchestrator:
                         f"Reviewer 发现 {len(issues)} 个问题需修复，交回 Designer"
                     )
                     feedback = issues
-                    self._save_state({
-                        "interfaces": interfaces,
-                        "current_round": round_num,
-                        "feedback": feedback,
-                        "test_files": all_test_files,
-                        "phase": PHASE_REVIEW_FAILED,
-                    })
+                    self._save_checkpoint(
+                        PHASE_REVIEW_FAILED, interfaces, round_num, all_test_files,
+                        feedback=feedback,
+                    )
                     continue
 
                 logger.info("Reviewer 审查通过")
@@ -231,13 +225,10 @@ class Orchestrator:
             except RuntimeError as e:
                 logger.error(f"Runner 执行失败: {e}")
                 logger.error("这是基础设施错误（如镜像构建失败），不是用例问题，终止流程")
-                self._save_state({
-                    "interfaces": interfaces,
-                    "current_round": round_num,
-                    "feedback": [{"type": "infra_error", "detail": str(e), "severity": "critical"}],
-                    "test_files": all_test_files,
-                    "phase": PHASE_RUNNER_ERROR,
-                })
+                self._save_checkpoint(
+                    PHASE_RUNNER_ERROR, interfaces, round_num, all_test_files,
+                    feedback=[{"type": "infra_error", "detail": str(e), "severity": "critical"}],
+                )
                 raise  # 终止流程，不交回 Designer
 
             if run_result["status"] == "fail":
@@ -247,13 +238,10 @@ class Orchestrator:
                     f"交回 Designer 修复"
                 )
                 feedback = failures
-                self._save_state({
-                    "interfaces": interfaces,
-                    "current_round": round_num,
-                    "feedback": feedback,
-                    "test_files": all_test_files,
-                    "phase": PHASE_RUNNER_FAILED,
-                })
+                self._save_checkpoint(
+                    PHASE_RUNNER_FAILED, interfaces, round_num, all_test_files,
+                    feedback=feedback,
+                )
                 continue
 
             # === 全部通过 ===
@@ -265,13 +253,10 @@ class Orchestrator:
             # 生成最终报告
             self._generate_final_report(interfaces, all_test_files, run_result)
 
-            self._save_state({
-                "interfaces": interfaces,
-                "current_round": round_num,
-                "test_files": all_test_files,
-                "phase": PHASE_COMPLETED,
-                "completed_at": datetime.now().isoformat(),
-            })
+            self._save_checkpoint(
+                PHASE_COMPLETED, interfaces, round_num, all_test_files,
+                completed_at=datetime.now().isoformat(),
+            )
 
             return True
 
@@ -283,13 +268,10 @@ class Orchestrator:
         logger.error("=" * 60)
 
         self._generate_final_report(interfaces, all_test_files, None)
-        self._save_state({
-            "interfaces": interfaces,
-            "current_round": self.max_rounds,
-            "test_files": all_test_files,
-            "feedback": feedback,
-            "phase": PHASE_MAX_ROUNDS,
-        })
+        self._save_checkpoint(
+            PHASE_MAX_ROUNDS, interfaces, self.max_rounds, all_test_files,
+            feedback=feedback,
+        )
 
         return False
 
@@ -335,3 +317,24 @@ class Orchestrator:
         os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
         with open(self.state_file, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
+
+    def _save_checkpoint(
+        self,
+        phase: str,
+        interfaces: dict,
+        round_num: int,
+        test_files: list,
+        feedback: list | None = None,
+        **extra,
+    ):
+        """保存检查点状态（封装重复的 _save_state 参数模式）"""
+        state = {
+            "interfaces": interfaces,
+            "current_round": round_num,
+            "test_files": test_files,
+            "phase": phase,
+        }
+        if feedback is not None:
+            state["feedback"] = feedback
+        state.update(extra)
+        self._save_state(state)
