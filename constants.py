@@ -64,6 +64,25 @@ TEST_DIR_EXCLUDE_PATTERNS = ("_test", "lib")
 TEST_FILE_PREFIX = "test_"
 
 # ============================================================
+# Docker 基础镜像配置
+# ============================================================
+DOCKER_BASE_PACKAGES = frozenset({
+    "clang", "llvm", "make", "cmake", "autoconf", "automake",
+    "libtool", "bison", "flex", "pkg-config", "openssl-devel",
+    "zlib-devel",
+})
+
+# C 头文件 → 系统包映射（用于自动依赖推断）
+HEADER_PKG_MAP = {
+    "pthread.h": "glibc-devel",
+    "sys/mman.h": "glibc-devel",
+    "pam_appl.h": "pam-devel",
+    "openssl/": "openssl-devel",
+    "curl/": "libcurl-devel",
+    "numa.h": "numactl-devel",
+}
+
+# ============================================================
 # Orchestrator 阶段标识（状态机）
 # ============================================================
 PHASE_DESIGNER_ERROR = "designer_error"

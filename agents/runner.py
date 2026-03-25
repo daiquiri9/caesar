@@ -8,6 +8,7 @@ import json
 import logging
 import os
 
+from constants import DOCKER_BASE_PACKAGES, HEADER_PKG_MAP
 from llm_client import LLMClient
 from utils.docker_manager import DockerManager
 
@@ -91,11 +92,7 @@ class RunnerAgent:
         extra_deps = self._analyze_dependencies(test_files)
         all_deps.update(extra_deps)
 
-        # 过滤基础镜像已有的包
-        base_packages = {"clang", "llvm", "make", "cmake", "autoconf", "automake",
-                         "libtool", "bison", "flex", "pkg-config", "openssl-devel",
-                         "zlib-devel"}
-        self._extra_packages = [p for p in all_deps if p and p not in base_packages]
+        self._extra_packages = [p for p in all_deps if p and p not in DOCKER_BASE_PACKAGES]
 
         if self._extra_packages:
             logger.info(f"[Runner] 容器运行时将安装: {self._extra_packages}")
@@ -111,22 +108,11 @@ class RunnerAgent:
     def _analyze_dependencies(self, test_files: list[dict]) -> set:
         """从测试文件的 #include 推断系统依赖"""
         deps = set()
-        # 常见 header → package 映射
-        header_pkg_map = {
-            "pthread.h": "glibc-devel",
-            "sys/mman.h": "glibc-devel",
-            "pam_appl.h": "pam-devel",
-            "openssl/": "openssl-devel",
-            "curl/": "libcurl-devel",
-            "numa.h": "numactl-devel",
-        }
         for tf in test_files:
             if tf.get("type") != "c":
                 continue
             filename = tf.get("filename", "")
-            # 尝试读取文件内容扫描 #include
-            # (文件可能不在当前目录，跳过即可)
-            for header, pkg in header_pkg_map.items():
+            for header, pkg in HEADER_PKG_MAP.items():
                 if header in filename.lower():
                     deps.add(pkg)
         return deps
