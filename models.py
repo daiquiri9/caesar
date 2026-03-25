@@ -1,0 +1,172 @@
+"""Agent 间数据契约
+
+定义 Agent 之间传递的核心数据结构，替代无类型 dict，
+提供自动补全、字段验证和文档化功能。
+
+使用 dataclass 而非 TypedDict 的原因：
+- 支持默认值和 __post_init__ 验证
+- 序列化/反序列化可用 dataclasses.asdict()
+- 可作为 isinstance() 检查的类型
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+
+# ============================================================
+# 接口分析结果 (Analyzer → Orchestrator → Designer/Reviewer)
+# ============================================================
+@dataclass
+class InterfaceInfo:
+    """单个接口信息"""
+    name: str
+    file: str = ""
+    params: list[dict] = field(default_factory=list)
+    return_type: str = ""
+    description: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> InterfaceInfo:
+        return cls(
+            name=d.get("name", "unknown"),
+            file=d.get("file", ""),
+            params=d.get("params", []),
+            return_type=d.get("return_type", ""),
+            description=d.get("description", ""),
+        )
+
+
+@dataclass
+class InterfaceCatalog:
+    """接口清单 (interfaces.json 的结构化表示)"""
+    project: str
+    interfaces: list[InterfaceInfo] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> InterfaceCatalog:
+        return cls(
+            project=d.get("project", "unknown"),
+            interfaces=[
+                InterfaceInfo.from_dict(i)
+                for i in d.get("interfaces", [])
+            ],
+        )
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ============================================================
+# 测试文件信息 (Designer → Runner/Reviewer)
+# ============================================================
+@dataclass
+class TestFileInfo:
+    """单个测试文件信息"""
+    filename: str
+    type: str = "c"                    # "c" | "sh"
+    dependencies: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> TestFileInfo:
+        return cls(
+            filename=d.get("filename", ""),
+            type=d.get("type", "c"),
+            dependencies=d.get("dependencies", []),
+        )
+
+
+# ============================================================
+# 审查问题 (Reviewer → Orchestrator → Designer)
+# ============================================================
+@dataclass
+class ReviewIssue:
+    """单个审查问题"""
+    type: str                          # "missing_coverage" | "syntax" | "logic" | ...
+    detail: str = ""
+    severity: str = "medium"           # "high" | "medium" | "low"
+    file: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> ReviewIssue:
+        return cls(
+            type=d.get("type", "unknown"),
+            detail=d.get("detail", ""),
+            severity=d.get("severity", "medium"),
+            file=d.get("file", ""),
+        )
+
+
+@dataclass
+class ReviewReport:
+    """审查报告"""
+    status: str                        # "pass" | "fail"
+    total_issues: int = 0
+    high_medium_issues: int = 0
+    issues: list[ReviewIssue] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> ReviewReport:
+        return cls(
+            status=d.get("status", "unknown"),
+            total_issues=d.get("total_issues", 0),
+            high_medium_issues=d.get("high_medium_issues", 0),
+            issues=[ReviewIssue.from_dict(i) for i in d.get("issues", [])],
+        )
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ============================================================
+# 测试执行结果 (Runner → Orchestrator)
+# ============================================================
+@dataclass
+class TestResult:
+    """单个测试执行结果"""
+    filename: str
+    success: bool = False
+    phase: str = ""                    # "compile" | "run"
+    exit_code: int = -1
+    stdout: str = ""
+    stderr: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict) -> TestResult:
+        return cls(
+            filename=d.get("filename", "unknown"),
+            success=d.get("success", False),
+            phase=d.get("phase", ""),
+            exit_code=d.get("exit_code", -1),
+            stdout=d.get("stdout", ""),
+            stderr=d.get("stderr", ""),
+        )
+
+
+@dataclass
+class RunReport:
+    """执行报告"""
+    status: str                        # "pass" | "fail"
+    results: list[TestResult] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> RunReport:
+        return cls(
+            status=d.get("status", "unknown"),
+            results=[TestResult.from_dict(r) for r in d.get("results", [])],
+        )
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for r in self.results if r.success)
+
+    @property
+    def failed(self) -> int:
+        return len(self.results) - self.passed
+
+    @property
+    def failures(self) -> list[TestResult]:
+        return [r for r in self.results if not r.success]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
