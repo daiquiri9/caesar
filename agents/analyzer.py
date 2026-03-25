@@ -9,6 +9,7 @@ import logging
 import os
 
 from agents.base import BaseAgent
+from constants import LLM_MAX_SOURCE_FILES, LLM_MAX_TOTAL_CHARS
 from llm_client import LLMClient
 from utils.source_reader import (
     extract_interfaces_structural,
@@ -17,11 +18,6 @@ from utils.source_reader import (
 )
 
 logger = logging.getLogger(__name__)
-
-# 发送给 LLM 的源码文件数量上限
-MAX_SOURCE_FILES_FOR_LLM = 30
-# 发给 LLM 的源码总字符上限
-MAX_TOTAL_CHARS_FOR_LLM = 120000
 
 
 class AnalyzerAgent(BaseAgent):
@@ -108,11 +104,11 @@ class AnalyzerAgent(BaseAgent):
         sorted_files = sorted(files.items(), key=lambda x: priority(x[0]))
 
         for rel_path, content in sorted_files:
-            if len(selected) >= MAX_SOURCE_FILES_FOR_LLM:
+            if len(selected) >= LLM_MAX_SOURCE_FILES:
                 break
-            if total_chars + len(content) > MAX_TOTAL_CHARS_FOR_LLM:
+            if total_chars + len(content) > LLM_MAX_TOTAL_CHARS:
                 # 截断这个文件
-                remaining = MAX_TOTAL_CHARS_FOR_LLM - total_chars
+                remaining = LLM_MAX_TOTAL_CHARS - total_chars
                 if remaining > 1000:
                     content = content[:remaining] + "\n/* ... 截断 ... */"
                 else:

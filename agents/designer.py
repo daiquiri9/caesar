@@ -18,13 +18,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
-from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
+from constants import DEFAULT_CONCURRENCY, TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
-
-# 默认并发数
-DEFAULT_CONCURRENCY = 1
 
 
 class DesignerAgent(BaseAgent):
