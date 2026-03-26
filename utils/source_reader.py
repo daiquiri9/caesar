@@ -8,7 +8,6 @@ import logging
 import os
 import re
 
-
 from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
@@ -99,7 +98,7 @@ def read_project(project_path: str) -> dict:
 def _read_file_truncated(filepath: str) -> str:
     """读取文件内容，超过 MAX_LINES_PER_FILE 则截断"""
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
 
         if len(lines) > MAX_LINES_PER_FILE:
@@ -127,7 +126,7 @@ def parse_c_file(filepath: str) -> list[dict]:
         return _parse_c_file_fallback(filepath)
 
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
             source = f.read()
 
         tree = _ts_parser.parse(source.encode("utf-8"))
@@ -153,8 +152,7 @@ def _walk_tree(node):
         # 对于 preproc_ifdef 等预处理块，继续遍历内部
         if child.type in ("preproc_ifdef", "preproc_if", "preproc_else",
                           "linkage_specification", "declaration_list"):
-            for sub in _walk_tree(child):
-                yield sub
+            yield from _walk_tree(child)
 
 
 def _extract_symbol(node, source: str) -> dict | None:
@@ -383,7 +381,7 @@ def _parse_c_file_fallback(filepath: str) -> list[dict]:
 
     symbols = []
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
             content = f.read()
 
         # 匹配函数定义（简单启发式）

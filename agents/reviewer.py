@@ -17,6 +17,7 @@ from constants import (
     TEST_LIB_C_INCLUDE,
     TEST_LIB_FILES,
     TIMEOUT_SHELL_SYNTAX,
+    TIMEOUT_SHELLCHECK,
     sanitize_name,
     test_file_prefix,
 )
@@ -190,20 +191,19 @@ class ReviewerAgent(BaseAgent):
         """Shell 脚本：bash -n 语法检查 + 确定性验证"""
         issues: list[dict] = []
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            with open(filepath, encoding="utf-8") as f:
                 content = f.read()
 
             # 检查是否使用了共享测试库
             sh_lib = TEST_LIB_FILES[1]  # lib_test.sh
-            if sh_lib not in content:
-                if "assert_eq" in content or "test_end" in content:
-                    issues.append({
-                        "type": "missing_shared_lib",
-                        "severity": "high",
-                        "file": filename,
-                        "detail": "未使用共享测试库，自行定义了测试函数",
-                        "suggestion": '删除自定义的测试函数，改为 source "$(dirname "$0")/../lib/lib_test.sh"',
-                    })
+            if sh_lib not in content and ("assert_eq" in content or "test_end" in content):
+                issues.append({
+                    "type": "missing_shared_lib",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": "未使用共享测试库，自行定义了测试函数",
+                    "suggestion": '删除自定义的测试函数，改为 source "$(dirname "$0")/../lib/lib_test.sh"',
+                })
 
             # P1 确定性验证: 断言充分性
             assert_count = len(re.findall(r'\bassert_(?:eq|ok|fail|contains)\b', content))
@@ -242,15 +242,64 @@ class ReviewerAgent(BaseAgent):
                     "detail": f"Shell 语法错误: {result.stderr.strip()}",
                     "suggestion": "修复 shell 脚本的语法错误",
                 })
+
+            # ShellCheck 静态分析（比 bash -n 更严格）
+            issues.extend(self._run_shellcheck(filename, filepath))
+
         except Exception as e:
             logger.warning(f"Shell 语法检查失败 {filename}: {e}")
+        return issues
+
+    @staticmethod
+    def _run_shellcheck(filename: str, filepath: str) -> list[dict]:
+        """用 ShellCheck 做 Shell 脚本静态分析
+
+        输出 JSON 格式，只报告 warning 及以上级别。
+        若 shellcheck 未安装则静默跳过。
+        """
+        try:
+            result = subprocess.run(
+                ["shellcheck", "-f", "json", "-S", "warning", filepath],
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT_SHELLCHECK,
+            )
+        except FileNotFoundError:
+            # shellcheck 未安装，静默跳过
+            return []
+        except Exception as e:
+            logger.warning(f"ShellCheck 执行失败 {filename}: {e}")
+            return []
+
+        if not result.stdout or not result.stdout.strip():
+            return []
+
+        issues: list[dict] = []
+        try:
+            findings = json.loads(result.stdout)
+            for finding in findings:
+                level = finding.get("level", "warning")
+                severity = "high" if level == "error" else "medium"
+                msg = finding.get("message", "")
+                line = finding.get("line", 0)
+                code = finding.get("code", 0)
+                issues.append({
+                    "type": "shellcheck",
+                    "severity": severity,
+                    "file": filename,
+                    "detail": f"SC{code} (L{line}): {msg}",
+                    "suggestion": f"参考 https://www.shellcheck.net/wiki/SC{code}",
+                })
+        except json.JSONDecodeError:
+            logger.warning(f"ShellCheck JSON 解析失败 {filename}")
+
         return issues
 
     def _check_c_basic(self, filename: str, filepath: str) -> list[dict]:
         """基本 C 代码检查 + 反模式检测（纯正则，0 token 消耗）"""
         issues: list[dict] = []
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
+            with open(filepath, encoding="utf-8") as f:
                 content = f.read()
 
             # --- 原有检查（收集所有问题，不 early return）---
@@ -341,15 +390,14 @@ class ReviewerAgent(BaseAgent):
             })
 
         # 7e: exit() in fork child (should be _exit)
-        if 'fork()' in content and re.search(r'\bexit\s*\(', content):
-            if '_exit' not in content:
-                issues.append({
-                    "type": "logic_error",
-                    "severity": "medium",
-                    "file": filename,
-                    "detail": "fork 子进程中使用 exit() 会 flush 父进程 stdio 缓冲",
-                    "suggestion": "改用 _exit() 避免缓冲区干扰",
-                })
+        if 'fork()' in content and re.search(r'\bexit\s*\(', content) and '_exit' not in content:
+            issues.append({
+                "type": "logic_error",
+                "severity": "medium",
+                "file": filename,
+                "detail": "fork 子进程中使用 exit() 会 flush 父进程 stdio 缓冲",
+                "suggestion": "改用 _exit() 避免缓冲区干扰",
+            })
 
         # 7f: tautological assertion
         if re.search(r'TEST_ASSERT\s*\(\s*\(.*<.*\)\s*\|\|\s*\(.*==.*\)\s*\|\|\s*\(.*>.*\)', content):
@@ -389,7 +437,7 @@ class ReviewerAgent(BaseAgent):
                     "severity": "high",
                     "file": filename,
                     "detail": f"{bad_macro} 未定义，lib_test.h 仅提供 TEST_ASSERT(cond, msg)",
-                    "suggestion": f"改用 TEST_ASSERT(condition, message)",
+                    "suggestion": "改用 TEST_ASSERT(condition, message)",
                 })
                 break  # 同一文件报一次即可
 
@@ -403,7 +451,7 @@ class ReviewerAgent(BaseAgent):
             if filename.endswith((".c", ".sh")):
                 filepath = os.path.join(test_dir, filename)
                 try:
-                    with open(filepath, "r", encoding="utf-8") as f:
+                    with open(filepath, encoding="utf-8") as f:
                         content = f.read()
                     code_files[filename] = content
                 except Exception as e:

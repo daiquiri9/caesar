@@ -42,6 +42,7 @@ TIMEOUT_DOCKER_INSPECT = 10     # docker image inspect
 TIMEOUT_DOCKER_BUILD = 600      # docker build
 TIMEOUT_DOCKER_CLEANUP = 30     # docker rmi 清理
 TIMEOUT_SHELL_SYNTAX = 10       # bash -n 语法检查
+TIMEOUT_SHELLCHECK = 15         # shellcheck 静态分析
 
 # ============================================================
 # LLM 源码发送限制
@@ -134,7 +135,7 @@ def load_skill_guide(category: str) -> str:
     """
     guide_path = os.path.join(_SKILLS_DIR, category, "guide.md")
     try:
-        with open(guide_path, "r", encoding="utf-8") as f:
+        with open(guide_path, encoding="utf-8") as f:
             return f.read()
     except FileNotFoundError:
         return ""

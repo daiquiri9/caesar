@@ -6,7 +6,6 @@
 import json
 import logging
 import os
-import re
 from datetime import datetime
 
 from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, sanitize_name, test_file_prefix
@@ -104,7 +103,7 @@ def generate_run_report(results: list[dict]) -> dict:
     return report
 
 
-def format_report_text(coverage: dict, run_report: dict = None) -> str:
+def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     """将报告格式化为可读文本
 
     Args:

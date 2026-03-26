@@ -10,11 +10,11 @@ import subprocess
 import time
 
 from constants import (
+    TEST_DIR_EXCLUDE_PATTERNS,
+    TEST_FILE_PREFIX,
     TIMEOUT_DOCKER_BUILD,
     TIMEOUT_DOCKER_CLEANUP,
     TIMEOUT_DOCKER_INSPECT,
-    TEST_DIR_EXCLUDE_PATTERNS,
-    TEST_FILE_PREFIX,
 )
 
 logger = logging.getLogger(__name__)

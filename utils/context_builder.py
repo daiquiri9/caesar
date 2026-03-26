@@ -94,7 +94,7 @@ def _find_implementation(func_name: str, project_path: str, all_funcs: list[dict
 def _extract_function_body(filepath: str, start_line: int) -> str:
     """从文件中提取从 start_line 开始的函数体（到匹配的 } 为止）"""
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
+        with open(filepath, encoding="utf-8", errors="replace") as fh:
             lines = fh.readlines()
     except OSError:
         return ""
@@ -146,7 +146,7 @@ def _find_call_examples(func_name: str, project_path: str) -> list[str]:
                 continue
             filepath = os.path.join(root, fname)
             try:
-                with open(filepath, "r", encoding="utf-8", errors="replace") as fh:
+                with open(filepath, encoding="utf-8", errors="replace") as fh:
                     lines = fh.readlines()
             except OSError:
                 continue

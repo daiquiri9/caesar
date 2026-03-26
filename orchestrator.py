@@ -11,17 +11,10 @@ import logging
 import os
 from datetime import datetime
 
-from llm_client import LLMClient
 from agents.analyzer import AnalyzerAgent
 from agents.designer import DesignerAgent
 from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
-from utils.report import (
-    format_report_text,
-    generate_coverage_report,
-    generate_run_report,
-    save_report,
-)
 from constants import (
     PHASE_COMPLETED,
     PHASE_DESIGNER_ERROR,
@@ -30,6 +23,13 @@ from constants import (
     PHASE_REVIEWED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
+)
+from llm_client import LLMClient
+from utils.report import (
+    format_report_text,
+    generate_coverage_report,
+    generate_run_report,
+    save_report,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,7 +73,7 @@ class Orchestrator:
             是否所有测试全部通过
         """
         logger.info("=" * 60)
-        logger.info(f"ctest-gen 启动")
+        logger.info("ctest-gen 启动")
         logger.info(f"项目: {self.project_name}")
         logger.info(f"源码: {self.project_path}")
         logger.info(f"输出: {self.output_dir}")
@@ -306,7 +306,7 @@ class Orchestrator:
         """加载上次运行状态（支持断点续跑）"""
         if os.path.isfile(self.state_file):
             try:
-                with open(self.state_file, "r", encoding="utf-8") as f:
+                with open(self.state_file, encoding="utf-8") as f:
                     state = json.load(f)
                 logger.info(
                     f"恢复上次状态: 第 {state.get('current_round', 0)} 轮, "
@@ -351,7 +351,7 @@ class Orchestrator:
         structural_path = os.path.join(self.output_dir, "structural_analysis.json")
         if os.path.isfile(structural_path):
             try:
-                with open(structural_path, "r", encoding="utf-8") as f:
+                with open(structural_path, encoding="utf-8") as f:
                     return json.load(f)
             except Exception as e:
                 logger.warning(f"加载结构化分析数据失败: {e}")

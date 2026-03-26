@@ -3,3 +3,4 @@ pyyaml
 docker
 tree-sitter>=0.25.0
 tree-sitter-c>=0.24.0
+ruff>=0.15.0

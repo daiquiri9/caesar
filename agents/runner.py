@@ -10,7 +10,7 @@ import os
 
 from constants import DOCKER_BASE_PACKAGES, HEADER_PKG_MAP
 from llm_client import LLMClient
-from models import TestResult, RunReport
+from models import RunReport, TestResult
 from utils.docker_manager import DockerManager
 
 logger = logging.getLogger(__name__)

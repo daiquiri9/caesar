@@ -111,14 +111,14 @@ class LLMClient:
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay * attempt)
                 else:
-                    raise RuntimeError(f"LLM 请求在 {self.max_retries} 次重试后仍然失败: {e}")
+                    raise RuntimeError(f"LLM 请求在 {self.max_retries} 次重试后仍然失败: {e}") from e
 
             except (ValueError, KeyError, json.JSONDecodeError) as e:
                 logger.warning(f"LLM 响应解析失败 (尝试 {attempt}/{self.max_retries}): {e}")
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay)
                 else:
-                    raise RuntimeError(f"LLM 响应解析在 {self.max_retries} 次重试后仍然失败: {e}")
+                    raise RuntimeError(f"LLM 响应解析在 {self.max_retries} 次重试后仍然失败: {e}") from e
 
     def chat_json(self, messages: list[dict], **kwargs) -> dict:
         """发送消息并期望 JSON 格式回复
@@ -229,9 +229,7 @@ class LLMClient:
                 continue
             if ch in ('{', '['):
                 stack.append(ch)
-            elif ch == '}' and stack and stack[-1] == '{':
-                stack.pop()
-            elif ch == ']' and stack and stack[-1] == '[':
+            elif (ch == '}' and stack and stack[-1] == '{') or (ch == ']' and stack and stack[-1] == '['):
                 stack.pop()
 
         # 如果在字符串中被截断，先关闭字符串

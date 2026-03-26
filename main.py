@@ -7,9 +7,10 @@
 
 import argparse
 import logging
-from logging.handlers import RotatingFileHandler
-import sys
 import os
+import sys
+from logging.handlers import RotatingFileHandler
+
 import yaml
 
 from orchestrator import Orchestrator
@@ -20,7 +21,7 @@ def load_config(config_path: str) -> dict:
     if not os.path.isfile(config_path):
         print(f"错误: 配置文件不存在: {config_path}")
         sys.exit(1)
-    with open(config_path, "r", encoding="utf-8") as f:
+    with open(config_path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 

@@ -12,13 +12,19 @@
 import json
 import logging
 import os
-import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
-from constants import DEFAULT_CONCURRENCY, TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, load_skill_guide, sanitize_name
+from constants import (
+    DEFAULT_CONCURRENCY,
+    TEST_CATEGORIES,
+    TEST_CATEGORY_KEYS,
+    TEST_LIB_FILES,
+    load_skill_guide,
+    sanitize_name,
+)
 from llm_client import LLMClient
 from utils.context_builder import build_interface_context, format_context_for_prompt
 
@@ -237,7 +243,7 @@ class DesignerAgent(BaseAgent):
 
         在同一次 LLM 调用中完成审查+修复，减少往返次数。
         """
-        for i, tc in enumerate(test_cases):
+        for _i, tc in enumerate(test_cases):
             code = tc.get("code_content", "")
             code_type = tc.get("code_type", "sh")
             if not code:
@@ -315,7 +321,7 @@ class DesignerAgent(BaseAgent):
             filepath = os.path.join(output_dir, filename)
             existing = ""
             if os.path.isfile(filepath):
-                with open(filepath, "r", encoding="utf-8") as f:
+                with open(filepath, encoding="utf-8") as f:
                     existing = f.read()
 
             issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
@@ -448,9 +454,8 @@ class DesignerAgent(BaseAgent):
             md_filename = f"{tc_id}.md"
             md_path = os.path.join(output_dir, md_filename)
             if text_content:
-                with self._write_lock:
-                    with open(md_path, "w", encoding="utf-8") as f:
-                        f.write(text_content)
+                with self._write_lock, open(md_path, "w", encoding="utf-8") as f:
+                    f.write(text_content)
                 written.append({"filename": md_filename, "type": "md"})
 
             # 写入自动化用例

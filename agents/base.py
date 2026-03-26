@@ -30,5 +30,5 @@ class BaseAgent(ABC):
     def _load_prompt(self, filename: str) -> str:
         """从 prompts 目录加载系统提示词"""
         path = os.path.join(self.prompts_dir, filename)
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
