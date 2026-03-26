@@ -474,6 +474,9 @@ def extract_interfaces_structural(project_path: str) -> dict:
     # --- 过滤非公开函数 ---
     all_funcs = len(result["functions"])
 
+    # 保存完整函数列表（含 .c 中的实现），供 context_builder 查找实现和调用示例
+    result["all_functions"] = list(result["functions"])
+
     # 1) 排除 static 函数
     result["functions"] = [f for f in result["functions"] if not f.get("is_static", False)]
 

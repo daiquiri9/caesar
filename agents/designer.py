@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from agents.base import BaseAgent
 from constants import DEFAULT_CONCURRENCY, TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
 from llm_client import LLMClient
+from utils.context_builder import build_interface_context, format_context_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ class DesignerAgent(BaseAgent):
         interfaces: dict,
         output_dir: str,
         feedback: list[dict] | None = None,
+        structural: dict | None = None,
+        project_path: str | None = None,
     ) -> list[dict]:
         """生成测试用例
 
@@ -46,10 +49,14 @@ class DesignerAgent(BaseAgent):
             interfaces: 接口清单
             output_dir: 输出目录 ([proj]_test/)
             feedback: reviewer/runner 反馈的问题列表
+            structural: tree-sitter 结构化分析数据（精准上下文用）
+            project_path: 项目源码路径（精准上下文用）
 
         Returns:
             生成的测试文件信息列表
         """
+        self._structural = structural or {}
+        self._project_path = project_path or ""
         project_name = interfaces.get("project", "unknown")
         interface_list = interfaces.get("interfaces", [])
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
@@ -169,7 +176,15 @@ class DesignerAgent(BaseAgent):
 ## 接口信息
 
 {iface_text}
+"""
+        # 精准上下文注入（Layer 1 + Layer 2）
+        if self._structural and self._project_path:
+            ctx = build_interface_context(iface_name, self._structural, self._project_path)
+            ctx_text = format_context_for_prompt(ctx)
+            if ctx_text:
+                user_message += f"\n{ctx_text}\n"
 
+        user_message += f"""
 ## 要求
 
 1. 只生成 1 个 {category} 类型的测试用例（包含多个测试点）
@@ -178,6 +193,7 @@ class DesignerAgent(BaseAgent):
 4. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
 5. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数，不要自己定义这些函数
 6. 用例编号格式: test_{safe_name}_{category}.NNN（用接口名命名，方便追溯）
+7. 必须使用上面「关联 API」中的构造器初始化参数，析构器释放资源
 
 请返回以下 JSON 格式:
 ```json

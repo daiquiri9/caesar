@@ -104,6 +104,9 @@ class Orchestrator:
             logger.info(f"提取到 {interface_count} 个接口")
             self._save_state({"interfaces": interfaces, "current_round": 0})
 
+        # 加载结构化分析数据（供 designer 精准上下文注入）
+        structural = self._load_structural()
+
         # === 阶段 2: 循环 designer → reviewer → runner ===
         feedback = state.get("feedback")
         # 基础设施错误（如 Docker 构建失败）不应传回 Designer
@@ -155,7 +158,8 @@ class Orchestrator:
 
                 try:
                     test_files = self.designer.run(
-                        interfaces, self.output_dir, feedback=feedback
+                        interfaces, self.output_dir, feedback=feedback,
+                        structural=structural, project_path=self.project_path,
                     )
                 except Exception as e:
                     logger.error(f"Designer 异常: {e}")
@@ -341,3 +345,14 @@ class Orchestrator:
             state["feedback"] = feedback
         state.update(extra)
         self._save_state(state)
+
+    def _load_structural(self) -> dict:
+        """加载 tree-sitter 结构化分析数据（供 context_builder 精准上下文注入）"""
+        structural_path = os.path.join(self.output_dir, "structural_analysis.json")
+        if os.path.isfile(structural_path):
+            try:
+                with open(structural_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                logger.warning(f"加载结构化分析数据失败: {e}")
+        return {}
