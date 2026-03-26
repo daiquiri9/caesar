@@ -308,6 +308,18 @@ class ReviewerAgent(BaseAgent):
                 "suggestion": "改为检查符号: > 0 或 < 0",
             })
 
+        # 7i: undefined macros (only TEST_ASSERT/TEST_START/TEST_END exist)
+        for bad_macro in ("TEST_ASSERT_EQ", "TEST_ASSERT_NEQ", "TEST_ASSERT_NOT_NULL"):
+            if bad_macro in content:
+                issues.append({
+                    "type": "syntax_error",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": f"{bad_macro} 未定义，lib_test.h 仅提供 TEST_ASSERT(cond, msg)",
+                    "suggestion": f"改用 TEST_ASSERT(condition, message)",
+                })
+                break  # 同一文件报一次即可
+
         return issues
 
     def _check_code_quality(self, test_dir: str) -> dict:

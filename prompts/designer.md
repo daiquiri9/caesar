@@ -203,3 +203,53 @@ signal(SIGSEGC, handler);
 // ✅ CORRECT
 signal(SIGSEGV, handler);
 ```
+
+#### 7h. Always check fork()/waitpid() return values
+```c
+// ❌ WRONG: fork failure (-1) not handled
+pid_t pid = fork();
+if (pid == 0) { ...; _exit(0); }
+waitpid(pid, &status, 0);
+
+// ✅ CORRECT: check for fork failure
+pid_t pid = fork();
+if (pid < 0) { TEST_ASSERT(0, "fork failed"); return TEST_END(); }
+if (pid == 0) { ...; _exit(0); }
+if (waitpid(pid, &status, 0) < 0) { TEST_ASSERT(0, "waitpid failed"); return TEST_END(); }
+```
+
+#### 7i. Only use macros defined in lib_test.h: TEST_ASSERT, TEST_START, TEST_END
+```c
+// ❌ WRONG: TEST_ASSERT_EQ, TEST_ASSERT_NEQ, TEST_ASSERT_NOT_NULL do NOT exist
+TEST_ASSERT_EQ(a, b);
+TEST_ASSERT_NEQ(a, b);
+
+// ✅ CORRECT: use two-argument TEST_ASSERT(condition, message)
+TEST_ASSERT(a == b, "a should equal b");
+TEST_ASSERT(a != b, "a should not equal b");
+```
+
+#### 7j. API return values that affect test logic MUST be checked
+```c
+// ❌ WRONG: uuid_generate_time_safe may return -1 (fallback to random),
+//          then asserting version==1 is wrong
+uuid_generate_time_safe(uu);
+// ...
+TEST_ASSERT(version == 1, "must be time-based");
+
+// ✅ CORRECT: check the return value first
+int ret = uuid_generate_time_safe(uu);
+if (ret == 0) {
+    TEST_ASSERT(version == 1, "time-based UUID should be v1");
+}
+```
+
+#### 7k. Do NOT use exact-count assertions for random/unique data
+```c
+// ❌ WRONG: random UUIDs have tiny collision probability but exact == is too strict
+TEST_ASSERT(unique_count == 10000, "all unique");
+
+// ✅ CORRECT: allow a small tolerance
+TEST_ASSERT(unique_count >= 9990, "at least 99.9% unique");
+```
+
