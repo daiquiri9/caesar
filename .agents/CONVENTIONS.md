@@ -1,4 +1,4 @@
-# ctest-gen 开发约定
+# Caesar 开发约定
 
 ## 1. 常量集中管理 (Single Source of Truth)
 

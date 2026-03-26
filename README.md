@@ -1,4 +1,6 @@
-# ctest-gen — C 项目自动化测试生成工具
+# Caesar — C 项目自动化测试生成工具
+
+> *Veni, Vidi, Vici* — 我来（Analyzer 提取接口），我见（Reviewer 审视代码），我征服（Runner 征服漏洞）
 
 通过 LLM 驱动的 4 个 Agent 闭环协作，自动为 C 项目提取对外接口并生成全量测试用例。
 
@@ -156,6 +158,6 @@ Designer、Reviewer 自动适配，无需改其他代码。
 
 ### 日志
 
-- 文件日志：`logs/ctest-gen.log`（RotatingFileHandler，10MB × 5 备份）
+- 文件日志：`logs/caesar.log`（RotatingFileHandler，10MB × 5 备份）
 - 控制台同步输出
-- 实时查看：`tail -f logs/ctest-gen.log`
+- 实时查看：`tail -f logs/caesar.log`

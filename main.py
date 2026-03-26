@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ctest-gen: C 项目自动化测试生成工具
+"""Caesar: C 项目自动化测试生成工具
 
 通过 LLM 驱动的 4 个 Agent（analyzer → designer → reviewer → runner）
 闭环协作，自动为 C 项目提取对外接口并生成全量测试用例。
@@ -39,7 +39,7 @@ def setup_logging(config: dict):
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         handlers=[
             RotatingFileHandler(
-                os.path.join(log_dir, "ctest-gen.log"),
+                os.path.join(log_dir, "caesar.log"),
                 maxBytes=10 * 1024 * 1024,  # 10MB
                 backupCount=5,
                 encoding="utf-8",
@@ -51,7 +51,7 @@ def setup_logging(config: dict):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="ctest-gen: C 项目自动化测试生成工具",
+        description="Caesar: C 项目自动化测试生成工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -76,7 +76,7 @@ def main():
     config = load_config(args.config)
     setup_logging(config)
 
-    logger = logging.getLogger("ctest-gen")
+    logger = logging.getLogger("Caesar")
     logger.info(f"目标项目: {project_path}")
     logger.info(f"配置文件: {args.config}")
 

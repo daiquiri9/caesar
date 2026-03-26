@@ -1,4 +1,4 @@
-# ruff 配置 — ctest-gen 项目
+# ruff 配置 — Caesar 项目
 # 文档: https://docs.astral.sh/ruff/configuration/
 
 target-version = "py312"

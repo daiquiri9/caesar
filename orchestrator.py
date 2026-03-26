@@ -73,7 +73,7 @@ class Orchestrator:
             是否所有测试全部通过
         """
         logger.info("=" * 60)
-        logger.info("ctest-gen 启动")
+        logger.info("Caesar 启动")
         logger.info(f"项目: {self.project_name}")
         logger.info(f"源码: {self.project_path}")
         logger.info(f"输出: {self.output_dir}")

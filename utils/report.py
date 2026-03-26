@@ -115,7 +115,7 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     """
     lines = []
     lines.append("=" * 60)
-    lines.append("  ctest-gen 测试报告")
+    lines.append("  Caesar 测试报告")
     lines.append("=" * 60)
     lines.append("")
 
