@@ -141,6 +141,30 @@ class ReviewerAgent(BaseAgent):
 
         return {"status": "pass" if not issues else "fail", "issues": issues}
 
+    @staticmethod
+    def _extract_interface_from_filename(filename: str) -> str:
+        """从测试文件名提取目标接口名
+
+        test_cap_set_flag_fun.001.c → cap_set_flag
+        test_cap_init_abn.001.sh → cap_init
+        """
+        base = filename
+        # 去扩展名
+        for ext in (".c", ".sh", ".md"):
+            if base.endswith(ext):
+                base = base[:-len(ext)]
+        # 去编号 .001
+        base = re.sub(r'\.\d+$', '', base)
+        # 去类型后缀 _fun / _abn
+        for cat in TEST_CATEGORY_KEYS:
+            if base.endswith(f"_{cat}"):
+                base = base[:-len(cat) - 1]
+                break
+        # 去 test_ 前缀
+        if base.startswith("test_"):
+            base = base[5:]
+        return base
+
     def _check_syntax(self, test_dir: str) -> list[dict]:
         """静态语法检查（bash -n for shell, 基本检查 for C）"""
         issues = []
@@ -151,20 +175,20 @@ class ReviewerAgent(BaseAgent):
                 continue
 
             if filename.endswith(".sh"):
-                # bash -n 语法检查
-                issue = self._check_shell_syntax(filename, filepath)
-                if issue:
-                    issues.append(issue)
+                # bash -n 语法检查 + 确定性验证
+                sh_issues = self._check_shell_syntax(filename, filepath)
+                issues.extend(sh_issues)
 
             elif filename.endswith(".c"):
-                # 基本 C 语法检查 + 反模式检测
+                # 基本 C 语法检查 + 反模式检测 + 确定性验证
                 c_issues = self._check_c_basic(filename, filepath)
                 issues.extend(c_issues)
 
         return issues
 
-    def _check_shell_syntax(self, filename: str, filepath: str) -> dict | None:
-        """用 bash -n 检查 shell 脚本语法"""
+    def _check_shell_syntax(self, filename: str, filepath: str) -> list[dict]:
+        """Shell 脚本：bash -n 语法检查 + 确定性验证"""
+        issues: list[dict] = []
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -173,14 +197,37 @@ class ReviewerAgent(BaseAgent):
             sh_lib = TEST_LIB_FILES[1]  # lib_test.sh
             if sh_lib not in content:
                 if "assert_eq" in content or "test_end" in content:
-                    return {
+                    issues.append({
                         "type": "missing_shared_lib",
                         "severity": "high",
                         "file": filename,
                         "detail": "未使用共享测试库，自行定义了测试函数",
                         "suggestion": '删除自定义的测试函数，改为 source "$(dirname "$0")/../lib/lib_test.sh"',
-                    }
+                    })
 
+            # P1 确定性验证: 断言充分性
+            assert_count = len(re.findall(r'\bassert_(?:eq|ok|fail|contains)\b', content))
+            if assert_count == 0:
+                issues.append({
+                    "type": "no_assertion",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": "Shell 测试脚本没有任何断言（assert_eq/assert_ok/assert_fail/assert_contains）",
+                    "suggestion": "添加至少一个断言来验证被测接口的行为",
+                })
+
+            # P1 确定性验证: 目标 API 调用检查
+            iface_name = self._extract_interface_from_filename(filename)
+            if iface_name and iface_name not in content:
+                issues.append({
+                    "type": "target_api_missing",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": f"Shell 测试未调用目标接口 '{iface_name}'",
+                    "suggestion": f"测试应调用 {iface_name} 并验证其行为",
+                })
+
+            # bash -n 语法检查
             result = subprocess.run(
                 ["bash", "-n", filepath],
                 capture_output=True,
@@ -188,16 +235,16 @@ class ReviewerAgent(BaseAgent):
                 timeout=TIMEOUT_SHELL_SYNTAX,
             )
             if result.returncode != 0:
-                return {
+                issues.append({
                     "type": "syntax_error",
                     "severity": "high",
                     "file": filename,
                     "detail": f"Shell 语法错误: {result.stderr.strip()}",
                     "suggestion": "修复 shell 脚本的语法错误",
-                }
+                })
         except Exception as e:
             logger.warning(f"Shell 语法检查失败 {filename}: {e}")
-        return None
+        return issues
 
     def _check_c_basic(self, filename: str, filepath: str) -> list[dict]:
         """基本 C 代码检查 + 反模式检测（纯正则，0 token 消耗）"""
@@ -238,6 +285,30 @@ class ReviewerAgent(BaseAgent):
 
             # --- 反模式静态检测（从 286 条 review issue 提取的 7 大模式）---
             issues.extend(self._check_anti_patterns(filename, content))
+
+            # --- P1 确定性验证 ---
+
+            # 断言充分性: C 测试必须有至少 1 个 TEST_ASSERT
+            assert_count = len(re.findall(r'\bTEST_ASSERT\s*\(', content))
+            if assert_count == 0:
+                issues.append({
+                    "type": "no_assertion",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": "C 测试没有任何 TEST_ASSERT 断言",
+                    "suggestion": "添加至少一个 TEST_ASSERT(condition, message) 验证被测接口的行为",
+                })
+
+            # 目标 API 调用检查: 测试文件必须包含目标函数调用
+            iface_name = self._extract_interface_from_filename(filename)
+            if iface_name and not re.search(rf'\b{re.escape(iface_name)}\s*\(', content):
+                issues.append({
+                    "type": "target_api_missing",
+                    "severity": "high",
+                    "file": filename,
+                    "detail": f"C 测试未调用目标接口 {iface_name}()",
+                    "suggestion": f"测试应调用 {iface_name}() 并用 TEST_ASSERT 验证其行为",
+                })
 
         except Exception as e:
             logger.warning(f"C 基本检查失败 {filename}: {e}")
