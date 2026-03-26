@@ -7,6 +7,7 @@
 
 import argparse
 import logging
+from logging.handlers import RotatingFileHandler
 import sys
 import os
 import yaml
@@ -30,7 +31,6 @@ def setup_logging(config: dict):
     log_dir = log_cfg.get("dir", "logs")
     os.makedirs(log_dir, exist_ok=True)
 
-    from logging.handlers import RotatingFileHandler
 
     # 同时输出到文件和控制台
     logging.basicConfig(

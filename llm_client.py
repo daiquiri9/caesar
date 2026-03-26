@@ -143,8 +143,8 @@ class LLMClient:
             if was_truncated and isinstance(result, dict):
                 result["_truncated"] = True
             return self._sanitize_json_result(result)
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            logger.debug("JSON 直接解析失败: %s", e)
 
         # 尝试找到第一个 { 和最后一个 } 之间的内容
         start = text.find("{")
@@ -155,8 +155,8 @@ class LLMClient:
                 if was_truncated and isinstance(result, dict):
                     result["_truncated"] = True
                 return self._sanitize_json_result(result)
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as e:
+                logger.debug("JSON {} 提取解析失败: %s", e)
 
         # 尝试找到第一个 [ 和最后一个 ] 之间的内容
         start = text.find("[")
@@ -164,8 +164,8 @@ class LLMClient:
         if start != -1 and end != -1 and end > start:
             try:
                 return self._sanitize_json_result({"items": json.loads(text[start : end + 1])})
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as e:
+                logger.debug("JSON [] 提取解析失败: %s", e)
 
         # 最后尝试修复被截断的 JSON（max_tokens 截断场景）
         logger.warning("尝试修复截断的 JSON...")
@@ -179,8 +179,8 @@ class LLMClient:
             if isinstance(result, dict):
                 result["_truncated"] = True
             return self._sanitize_json_result(result)
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            logger.debug("截断 JSON 修复后解析仍失败: %s", e)
 
         raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{content[:500]}")
 
