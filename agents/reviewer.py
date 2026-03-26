@@ -69,7 +69,9 @@ class ReviewerAgent(BaseAgent):
         logger.info(f"[Reviewer] 代码检查: {len(code_issues)} 个问题")
 
         # 判断是否通过：所有 high/medium 问题都需要修复
-        # 注: LLM 畸形数据已在 llm_client._sanitize_json_result() 源头清洗
+        # 防御纵深: 源头 (_sanitize_json_result) + 消费点双重过滤
+        # LLM 输出不可预测，单点清洗不够安全
+        all_issues = [i for i in all_issues if isinstance(i, dict)]
         high_medium = [
             ReviewIssue.from_dict(i) for i in all_issues
             if i.get("severity", "medium") in ("high", "medium")
@@ -364,11 +366,12 @@ class ReviewerAgent(BaseAgent):
 
             try:
                 result = self.llm.chat_json(messages)
-                # LLM 可能返回 {"issues": [...]} 或直接返回 [...]
+                # 防御纵深: 只接受 dict 元素，过滤嵌套 list/str 等畸形数据
                 if isinstance(result, list):
-                    all_issues.extend(result)
+                    all_issues.extend(i for i in result if isinstance(i, dict))
                 elif isinstance(result, dict):
-                    all_issues.extend(result.get("issues", []))
+                    items = result.get("issues", [])
+                    all_issues.extend(i for i in items if isinstance(i, dict))
             except Exception as e:
                 logger.warning(f"[Reviewer] 代码审查批次失败: {e}")
 
