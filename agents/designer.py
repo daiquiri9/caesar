@@ -171,42 +171,137 @@ class DesignerAgent(BaseAgent):
         category: str,
         output_dir: str,
     ) -> list[dict]:
-        """为单个接口的单个类型生成测试用例（1 次 LLM 调用 + 1 次即时审查）"""
+        """为单个接口的单个类型生成测试用例（两阶段：先文本设计 → 后代码实现）"""
+        iface_name = interface.get("name", "unknown")
+        safe_name = sanitize_name(iface_name)
+
+        # ── 阶段 1: 生成文本用例（测试设计） ──
+        text_content = self._generate_text(project_name, interface, category)
+        if not text_content:
+            logger.warning(f"[Designer] 文本用例生成失败: {iface_name}/{category}")
+            return []
+
+        # ── 阶段 2: 基于文本用例生成自动化代码 ──
+        code_result = self._generate_code(
+            project_name, interface, category, text_content
+        )
+        if not code_result:
+            logger.warning(f"[Designer] 代码生成失败: {iface_name}/{category}，仅保留文本用例")
+            # 至少写入文本用例
+            tc_id = f"test_{safe_name}_{category}.001"
+            return self._write_test_files(
+                [{"id": tc_id, "category": category, "interface": iface_name,
+                  "text_content": text_content, "code_content": "", "code_type": "sh"}],
+                output_dir,
+            )
+
+        # 合并文本设计到结果
+        test_cases = code_result.get("test_cases", [])
+        for tc in test_cases:
+            if not tc.get("text_content"):
+                tc["text_content"] = text_content
+
+        # 即时审查 + 自修复
+        if test_cases:
+            test_cases = self._inline_review(test_cases)
+
+        return self._write_test_files(test_cases, output_dir)
+
+    # ── 两阶段内部方法 ──
+
+    def _generate_text(
+        self, project_name: str, interface: dict, category: str
+    ) -> str:
+        """阶段 1: 生成文本测试设计（markdown）
+
+        让 LLM 先 "想清楚要测什么"，产出结构化的测试方案。
+        """
         iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
         iface_name = interface.get("name", "unknown")
         safe_name = sanitize_name(iface_name)
         cat_desc = TEST_CATEGORIES
 
-        user_message = f"""请为以下接口生成 **{cat_desc.get(category, category)}** 用例。项目名: {project_name}
+        user_message = f"""请为以下接口设计 **{cat_desc.get(category, category)}** 的测试方案。项目名: {project_name}
 
 ## 接口信息
 
 {iface_text}
 """
-        # 精准上下文注入（Layer 1 + Layer 2）
+        # 精准上下文注入
         if self._structural and self._project_path:
             ctx = build_interface_context(iface_name, self._structural, self._project_path)
             ctx_text = format_context_for_prompt(ctx)
             if ctx_text:
                 user_message += f"\n{ctx_text}\n"
 
-        # Skill 化: 注入类型专属生成指南
+        # Skill 化: 注入类型专属指南
         skill_guide = load_skill_guide(category)
         if skill_guide:
-            user_message += f"\n## {cat_desc.get(category, category)}生成指南\n\n{skill_guide}\n"
+            user_message += f"\n## {cat_desc.get(category, category)}设计指南\n\n{skill_guide}\n"
 
         user_message += f"""
 ## 要求
 
-1. 只生成 1 个 {category} 类型的测试用例（包含多个测试点）
-2. CLI 相关测试优先使用 shell 脚本 (.sh)
-3. API/库函数测试使用 C 代码 (.c)
-4. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
-5. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数，不要自己定义这些函数
-6. 用例编号格式: test_{safe_name}_{category}.NNN（用接口名命名，方便追溯）
-7. 必须使用上面「关联 API」中的构造器初始化参数，析构器释放资源
+请输出一份 **Markdown 格式的文本测试用例**，包含以下章节：
 
-请返回以下 JSON 格式:
+1. **测试目标**: 要验证什么
+2. **所属接口**: {iface_name}
+3. **前置条件**: 环境/依赖要求
+4. **测试步骤**: 编号列出每个测试点（3-5 个），每个测试点说明:
+   - 输入/操作
+   - 预期结果
+   - 为什么这个测试点有价值
+5. **用例类型**: {cat_desc.get(category, category)} ({category})
+6. **建议实现方式**: C 代码(.c) 还是 Shell 脚本(.sh)，以及原因
+
+用例编号: test_{safe_name}_{category}.001
+
+只返回 Markdown 文本，不要包含代码。
+"""
+        messages = [
+            {"role": "system", "content": self._system_prompt},
+            {"role": "user", "content": user_message},
+        ]
+
+        try:
+            content, _truncated = self.llm.chat(messages)
+            return content.strip()
+        except Exception as e:
+            logger.error(f"[Designer] 文本用例生成异常: {iface_name}/{category}: {e}")
+            return ""
+
+    def _generate_code(
+        self,
+        project_name: str,
+        interface: dict,
+        category: str,
+        text_design: str,
+    ) -> dict | None:
+        """阶段 2: 基于文本设计生成可执行代码
+
+        把阶段 1 的测试方案作为 "规格说明"，让 LLM 翻译成代码。
+        """
+        iface_name = interface.get("name", "unknown")
+        safe_name = sanitize_name(iface_name)
+        cat_desc = TEST_CATEGORIES
+
+        user_message = f"""请根据以下测试设计方案，生成可执行的自动化测试代码。项目名: {project_name}
+
+## 测试设计方案（必须严格遵循）
+
+{text_design}
+
+## 代码规范
+
+1. CLI 相关测试优先使用 shell 脚本 (.sh)
+2. API/库函数测试使用 C 代码 (.c)
+3. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
+4. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数
+5. 用例编号: test_{safe_name}_{category}.001
+6. 必须覆盖上面测试设计方案中列出的所有测试点
+7. 每个测试点对应设计方案中的一个步骤
+
+请返回 JSON:
 ```json
 {{
   "test_cases": [
@@ -214,9 +309,8 @@ class DesignerAgent(BaseAgent):
       "id": "test_{safe_name}_{category}.001",
       "category": "{category}",
       "interface": "{iface_name}",
-      "description": "简短描述",
+      "description": "{cat_desc.get(category, category)}",
       "code_type": "sh 或 c",
-      "text_content": "markdown 格式的文本用例",
       "code_content": "完整的可执行代码"
     }}
   ]
@@ -228,15 +322,11 @@ class DesignerAgent(BaseAgent):
             {"role": "user", "content": user_message},
         ]
 
-        result = self.llm.chat_json(messages)
-        test_cases = result.get("test_cases", [])
-
-        # 即时审查 + 自修复
-        if test_cases:
-            test_cases = self._inline_review(test_cases)
-
-        # 写入文件（线程安全）
-        return self._write_test_files(test_cases, output_dir)
+        try:
+            return self.llm.chat_json(messages)
+        except Exception as e:
+            logger.error(f"[Designer] 代码生成异常: {iface_name}/{category}: {e}")
+            return None
 
     def _inline_review(self, test_cases: list[dict]) -> list[dict]:
         """即时审查：检查生成的代码质量，发现问题立即修复
