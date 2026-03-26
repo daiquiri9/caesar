@@ -18,7 +18,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
-from constants import DEFAULT_CONCURRENCY, TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, sanitize_name
+from constants import DEFAULT_CONCURRENCY, TEST_CATEGORIES, TEST_CATEGORY_KEYS, TEST_LIB_FILES, load_skill_guide, sanitize_name
 from llm_client import LLMClient
 from utils.context_builder import build_interface_context, format_context_for_prompt
 
@@ -183,6 +183,11 @@ class DesignerAgent(BaseAgent):
             ctx_text = format_context_for_prompt(ctx)
             if ctx_text:
                 user_message += f"\n{ctx_text}\n"
+
+        # Skill 化: 注入类型专属生成指南
+        skill_guide = load_skill_guide(category)
+        if skill_guide:
+            user_message += f"\n## {cat_desc.get(category, category)}生成指南\n\n{skill_guide}\n"
 
         user_message += f"""
 ## 要求

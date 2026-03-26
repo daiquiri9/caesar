@@ -4,7 +4,11 @@
 新增测试类型或修改命名规则只需改此文件。
 """
 
+import logging
+import os
 import re
+
+logger = logging.getLogger(__name__)
 
 # ============================================================
 # 测试用例类型
@@ -114,3 +118,26 @@ def test_file_prefix(safe_name: str, category: str) -> str:
     例: test_file_prefix("cap_init", "fun") -> "test_cap_init_fun"
     """
     return f"test_{safe_name}_{category}"
+
+
+# ============================================================
+# Skill 加载器
+# ============================================================
+_SKILLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+
+
+def load_skill_guide(category: str) -> str:
+    """加载测试类型的 Skill 指南
+
+    从 skills/{category}/guide.md 读取类型专属的生成指导。
+    若文件不存在，返回空字符串（向后兼容）。
+    """
+    guide_path = os.path.join(_SKILLS_DIR, category, "guide.md")
+    try:
+        with open(guide_path, "r", encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+    except Exception as e:
+        logger.warning(f"加载 skill guide 失败 ({category}): {e}")
+        return ""
