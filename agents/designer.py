@@ -276,6 +276,8 @@ class DesignerAgent(BaseAgent):
         # 按文件分组
         files_to_fix: dict[str, list[dict]] = {}
         generic_issues = []
+        # 防御: feedback 可能含非 dict 元素（LLM 畸形数据或旧 state.json 残留）
+        feedback = [i for i in feedback if isinstance(i, dict)]
         for issue in feedback:
             filename = issue.get("file", issue.get("filename", ""))
             if filename:

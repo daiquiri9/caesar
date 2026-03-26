@@ -107,8 +107,9 @@ class Orchestrator:
         # === 阶段 2: 循环 designer → reviewer → runner ===
         feedback = state.get("feedback")
         # 基础设施错误（如 Docker 构建失败）不应传回 Designer
+        # 防御: state.json 中的 feedback 可能含非 dict 元素（旧数据残留）
         if feedback:
-            feedback = [f for f in feedback if f.get("type") != "infra_error"]
+            feedback = [f for f in feedback if isinstance(f, dict) and f.get("type") != "infra_error"]
             feedback = feedback or None
         all_test_files = state.get("test_files", [])
 
