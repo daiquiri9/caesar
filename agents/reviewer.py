@@ -155,10 +155,9 @@ class ReviewerAgent(BaseAgent):
                     issues.append(issue)
 
             elif filename.endswith(".c"):
-                # 基本 C 语法检查（检查常见问题）
-                issue = self._check_c_basic(filename, filepath)
-                if issue:
-                    issues.append(issue)
+                # 基本 C 语法检查 + 反模式检测
+                c_issues = self._check_c_basic(filename, filepath)
+                issues.extend(c_issues)
 
         return issues
 
@@ -198,50 +197,118 @@ class ReviewerAgent(BaseAgent):
             logger.warning(f"Shell 语法检查失败 {filename}: {e}")
         return None
 
-    def _check_c_basic(self, filename: str, filepath: str) -> dict | None:
-        """基本的 C 代码检查（不依赖编译器）"""
+    def _check_c_basic(self, filename: str, filepath: str) -> list[dict]:
+        """基本 C 代码检查 + 反模式检测（纯正则，0 token 消耗）"""
+        issues: list[dict] = []
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 content = f.read()
 
-            # 检查是否有 main 函数
+            # --- 原有检查（收集所有问题，不 early return）---
             if "main" not in content and "int main" not in content:
-                return {
+                issues.append({
                     "type": "missing_main",
                     "severity": "high",
                     "file": filename,
                     "detail": "C 文件缺少 main() 函数",
                     "suggestion": "添加 int main() 函数",
-                }
+                })
 
-            # 检查是否使用了外部测试框架
-            forbidden_includes = FORBIDDEN_TEST_FRAMEWORKS
-            for lib in forbidden_includes:
+            for lib in FORBIDDEN_TEST_FRAMEWORKS:
                 if lib in content:
-                    return {
+                    issues.append({
                         "type": "forbidden_dependency",
                         "severity": "high",
                         "file": filename,
                         "detail": f"使用了禁止的外部测试框架: {lib}",
                         "suggestion": "使用内置的 TEST_ASSERT 宏替代外部测试框架",
-                    }
+                    })
 
-            # 检查是否使用了共享测试库
             if TEST_LIB_C_INCLUDE not in content:
-                # 检查是否自己定义了 TEST_ASSERT（造轮子）
                 if "#define TEST_ASSERT" in content or "#define TEST_START" in content:
-                    return {
+                    issues.append({
                         "type": "missing_shared_lib",
                         "severity": "high",
                         "file": filename,
                         "detail": "未使用共享测试库，自行定义了测试宏",
-                        "suggestion": '删除自定义的测试宏，改为 #include "../lib/lib_test.h"，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏',
-                    }
+                        "suggestion": '删除自定义的测试宏，改为 #include "../lib/lib_test.h"',
+                    })
+
+            # --- 反模式静态检测（从 286 条 review issue 提取的 7 大模式）---
+            issues.extend(self._check_anti_patterns(filename, content))
 
         except Exception as e:
             logger.warning(f"C 基本检查失败 {filename}: {e}")
 
-        return None
+        return issues
+
+    @staticmethod
+    def _check_anti_patterns(filename: str, content: str) -> list[dict]:
+        """正则检测 C 用例中的反复出现的反模式"""
+        issues: list[dict] = []
+
+        # 7a: TEST_END() 返回值未被 return
+        if re.search(r'TEST_END\(\)\s*;\s*\n\s*return\s+0', content):
+            issues.append({
+                "type": "logic_error",
+                "severity": "high",
+                "file": filename,
+                "detail": "TEST_END() 返回值被忽略，main 直接 return 0 导致测试永远 PASS",
+                "suggestion": "改为 return TEST_END();",
+            })
+
+        # 7d: longjmp in signal handler
+        if re.search(r'void\s+\w*handler\w*.*\{[^}]*longjmp', content, re.DOTALL):
+            issues.append({
+                "type": "safety_issue",
+                "severity": "high",
+                "file": filename,
+                "detail": "在信号处理函数中使用 longjmp 是未定义行为",
+                "suggestion": "改用 fork() 隔离 crash 测试",
+            })
+
+        # 7e: exit() in fork child (should be _exit)
+        if 'fork()' in content and re.search(r'\bexit\s*\(', content):
+            if '_exit' not in content:
+                issues.append({
+                    "type": "logic_error",
+                    "severity": "medium",
+                    "file": filename,
+                    "detail": "fork 子进程中使用 exit() 会 flush 父进程 stdio 缓冲",
+                    "suggestion": "改用 _exit() 避免缓冲区干扰",
+                })
+
+        # 7f: tautological assertion
+        if re.search(r'TEST_ASSERT\s*\(\s*\(.*<.*\)\s*\|\|\s*\(.*==.*\)\s*\|\|\s*\(.*>.*\)', content):
+            issues.append({
+                "type": "logic_error",
+                "severity": "high",
+                "file": filename,
+                "detail": "恒真断言 (x<0)||(x==0)||(x>0) 无实际检测效果",
+                "suggestion": "断言应检查具体的期望值，如 TEST_ASSERT(x == 0)",
+            })
+
+        # 7g: SIGSEGC typo
+        if 'SIGSEGC' in content:
+            issues.append({
+                "type": "syntax_error",
+                "severity": "high",
+                "file": filename,
+                "detail": "SIGSEGC 不存在，应为 SIGSEGV（编译错误）",
+                "suggestion": "将 SIGSEGC 改为 SIGSEGV",
+            })
+
+        # 7c: compare == ±1 (should check sign only)
+        if re.search(r'compare.*==\s*-?1\b', content):
+            issues.append({
+                "type": "logic_error",
+                "severity": "medium",
+                "file": filename,
+                "detail": "比较函数返回值不保证是 ±1（memcmp 可返回任意正/负值）",
+                "suggestion": "改为检查符号: > 0 或 < 0",
+            })
+
+        return issues
 
     def _check_code_quality(self, test_dir: str) -> dict:
         """用 LLM 做代码逻辑审查"""

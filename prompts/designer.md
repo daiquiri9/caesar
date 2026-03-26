@@ -132,3 +132,74 @@ You MUST return a valid JSON with this structure:
 - Do NOT treat valid parameter variations or alternative syntaxes as abnormal inputs
 - If you are unsure whether a particular input is truly invalid for the API, skip that test point rather than risk a false test
 - Always justify in the test description WHY the input is expected to cause an error
+
+### 7. Common error patterns (FORBIDDEN — these waste pipeline cycles)
+
+#### 7a. TEST_END() return value MUST be returned from main
+```c
+// ❌ WRONG: return 0 ignores test failures — test always reports PASS
+int main() { TEST_START("x"); ...; TEST_END(); return 0; }
+
+// ✅ CORRECT: propagate test result
+int main() { TEST_START("x"); ...; return TEST_END(); }
+```
+
+#### 7b. NULL parameter to C library functions causes SIGSEGV, not an error code
+Most C library functions do NOT check for NULL — they will crash (SIGSEGV).
+For abn tests that pass NULL, you MUST use fork() to isolate the crash:
+```c
+// ❌ WRONG: assumes the function returns an error for NULL
+uuid_copy(NULL, src);  // SIGSEGV!
+
+// ✅ CORRECT: fork-based crash isolation
+pid_t pid = fork();
+if (pid == 0) { uuid_copy(NULL, src); _exit(0); }
+waitpid(pid, &status, 0);
+TEST_ASSERT(WIFSIGNALED(status)); // child was killed by signal
+```
+
+#### 7c. Comparison functions return positive/negative, NOT exactly ±1
+Functions like `uuid_compare`, `strcmp`, `memcmp` return ANY positive or negative int:
+```c
+// ❌ WRONG: memcmp may return 128, not 1
+TEST_ASSERT(uuid_compare(a, b) == 1);
+
+// ✅ CORRECT: check sign only
+TEST_ASSERT(uuid_compare(a, b) > 0);
+```
+
+#### 7d. Do NOT use longjmp() in signal handlers — use fork() instead
+```c
+// ❌ WRONG: undefined behavior
+jmp_buf env;
+void handler(int sig) { longjmp(env, 1); }
+
+// ✅ CORRECT: fork-based crash isolation (see 7b above)
+```
+
+#### 7e. Use _exit() not exit() in fork child processes
+```c
+// ❌ WRONG: exit() flushes parent's stdio buffers
+if (pid == 0) { ...; exit(1); }
+
+// ✅ CORRECT: _exit() avoids buffer interference
+if (pid == 0) { ...; _exit(1); }
+```
+
+#### 7f. Avoid tautological or always-true assertions
+```c
+// ❌ WRONG: always true — tests nothing
+TEST_ASSERT((x < 0) || (x == 0) || (x > 0));
+
+// ✅ CORRECT: assert a specific expected outcome
+TEST_ASSERT(x == 0);
+```
+
+#### 7g. Spell signal names correctly
+```c
+// ❌ WRONG: SIGSEGC does not exist — compilation error
+signal(SIGSEGC, handler);
+
+// ✅ CORRECT
+signal(SIGSEGV, handler);
+```
