@@ -1,15 +1,21 @@
 llm:
-  api_url: "http://your-internal-api/v1/chat/completions"
-  api_key: "your-api-key"
-  model: "your-model-name"
   temperature: 0.3
   max_tokens: 32768
+  endpoints:                    # 有序列表，优先使用第一个，连续超时自动降级
+    - name: "primary"
+      api_url: "http://your-primary-api/v1/chat/completions"
+      api_key: "your-api-key"
+      model: "your-model-name"
+    - name: "fallback-1"        # 可选：备选端点
+      api_url: "http://your-fallback-api/v1/chat/completions"
+      api_key: "your-fallback-key"
+      model: "your-model-name"
 
 designer:
-  concurrency: 3  # 并发 LLM 调用数，1=串行
+  concurrency: 2  # 并发 LLM 调用数，1=串行
 
 runner:
-  base_image: "openeuler:24.03-lts-sp1"
+  base_image: "openeuler/openeuler:24.03-lts-sp1"
   test_image: "oetest:latest"
   max_rounds: 20
 
