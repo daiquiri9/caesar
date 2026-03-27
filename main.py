@@ -6,8 +6,10 @@
 """
 
 import argparse
+import faulthandler
 import logging
 import os
+import signal
 import sys
 from logging.handlers import RotatingFileHandler
 
@@ -76,9 +78,29 @@ def main():
     config = load_config(args.config)
     setup_logging(config)
 
+    # 启用 faulthandler: SIGSEGV/SIGABRT 等致命信号时输出 Python 栈
+    crash_log = os.path.join(
+        config.get("logging", {}).get("dir", "logs"), "crash.log"
+    )
+    crash_fd = open(crash_log, "a", encoding="utf-8")  # noqa: SIM115
+    faulthandler.enable(file=crash_fd)
+    # SIGTERM (kill 默认信号) 也输出栈再退出
+    faulthandler.register(signal.SIGUSR1, file=crash_fd, all_threads=True)
+
+    def _sigterm_handler(signum, frame):
+        faulthandler.dump_traceback(file=crash_fd, all_threads=True)
+        crash_fd.flush()
+        logging.getLogger("Caesar").critical(
+            f"收到信号 {signum}，已转储调用栈到 {crash_log}"
+        )
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+
     logger = logging.getLogger("Caesar")
     logger.info(f"目标项目: {project_path}")
     logger.info(f"配置文件: {args.config}")
+    logger.info(f"崩溃日志: {crash_log}")
 
     # 启动编排器
     orchestrator = Orchestrator(project_path, config)
@@ -86,6 +108,8 @@ def main():
         success = orchestrator.run()
     except Exception:
         logger.exception("Pipeline 异常退出")
+        faulthandler.dump_traceback(file=crash_fd, all_threads=True)
+        crash_fd.close()
         sys.exit(2)
 
     sys.exit(0 if success else 1)
