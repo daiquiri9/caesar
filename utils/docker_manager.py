@@ -4,6 +4,7 @@
 基于 openEuler 24.03-LTS-SP1 镜像。
 """
 
+import contextlib
 import logging
 import os
 import subprocess
@@ -168,7 +169,7 @@ class DockerManager:
             )
 
     def run_tests(self, test_dir: str, test_files: list[dict], extra_packages: list[str] | None = None) -> list[dict]:
-        """在容器内编译并执行测试文件
+        """在容器内编译并执行测试文件（批量模式：1 次 docker run）
 
         Args:
             test_dir: 测试目录路径
@@ -178,7 +179,8 @@ class DockerManager:
         Returns:
             执行结果列表
         """
-        results = []
+        if not test_files:
+            return []
 
         # 自动发现项目源码中的头文件目录，生成 -I 参数
         abs_test_dir = os.path.abspath(test_dir)
@@ -190,69 +192,124 @@ class DockerManager:
         if source_files:
             logger.info(f"自动发现源文件: {source_files}")
 
-        # LLVM 覆盖率编译参数
+        # 构建批量执行脚本
+        batch_script = self._build_batch_script(
+            test_files, include_flags, source_files, extra_packages,
+        )
+
+        # 单次容器执行
+        logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
+        batch_result = self.run_command_in_container(
+            test_dir, batch_script, timeout=120 * len(test_files),
+        )
+
+        # 解析批量输出
+        return self._parse_batch_output(batch_result.stdout + batch_result.stderr, test_files)
+
+    # 批量执行内部标记
+    _MARKER_START = "===CAESAR_TEST_START==="
+    _MARKER_END = "===CAESAR_TEST_END==="
+
+    def _build_batch_script(
+        self,
+        test_files: list[dict],
+        include_flags: str,
+        source_files: list[str],
+        extra_packages: list[str] | None,
+    ) -> str:
+        """构建批量编译+执行的 shell 脚本
+
+        每个测试用 subshell + timeout 隔离，一个崩溃不影响其他测试。
+        """
         cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
+        src_str = " ".join(source_files)
+        parts: list[str] = []
+
+        # 安装额外依赖（仅 1 次）
+        if extra_packages:
+            pkg_str = " ".join(extra_packages)
+            parts.append(f"yum install -y {pkg_str} > /dev/null 2>&1")
+
+        for tf in test_files:
+            filename = tf["filename"]
+            file_type = tf.get("type", "c")
+            basename = os.path.splitext(filename)[0]
+
+            parts.append(f"echo '{self._MARKER_START} {filename}'")
+
+            if file_type == "c":
+                # 编译 + 执行，用 subshell 隔离
+                parts.append(
+                    f"(clang -o {basename} {filename} {src_str} "
+                    f"{include_flags} {cov_flags} "
+                    f"-Wall -Wno-error -lpthread 2>&1 && "
+                    f"timeout 60 ./{basename} 2>&1); "
+                    f"echo '{self._MARKER_END} {filename}' $?"
+                )
+            elif file_type == "sh":
+                parts.append(
+                    f"(timeout 60 bash {filename} 2>&1); "
+                    f"echo '{self._MARKER_END} {filename}' $?"
+                )
+
+        return "; ".join(parts)
+
+    def _parse_batch_output(self, raw_output: str, test_files: list[dict]) -> list[dict]:
+        """解析批量执行的输出，按标记分割每个测试的结果"""
+        results: list[dict] = []
 
         for tf in test_files:
             filename = tf["filename"]
             file_type = tf.get("type", "c")
 
-            if file_type == "c":
-                # 编译：测试文件 + 被测源码，带覆盖率插桩
-                basename = os.path.splitext(filename)[0]
-                src_str = " ".join(source_files)
-                compile_cmd = (
-                    f"clang -o {basename} {filename} {src_str} "
-                    f"{include_flags} {cov_flags} "
-                    f"-Wall -Wno-error -lpthread 2>&1"
-                )
-                compile_result = self.run_command_in_container(
-                    test_dir, compile_cmd, extra_packages=extra_packages,
-                )
+            # 提取该测试的输出段
+            start_tag = f"{self._MARKER_START} {filename}"
+            end_tag = f"{self._MARKER_END} {filename}"
 
-                if not compile_result.success:
-                    results.append({
-                        "filename": filename,
-                        "phase": "compile",
-                        "success": False,
-                        "exit_code": compile_result.exit_code,
-                        "stdout": compile_result.stdout,
-                        "stderr": compile_result.stderr,
-                        "duration": compile_result.duration,
-                    })
-                    continue
+            start_idx = raw_output.find(start_tag)
+            end_idx = raw_output.find(end_tag)
 
-                # 执行（设置 LLVM_PROFILE_FILE 收集覆盖率数据）
-                run_cmd = (
-                    f"LLVM_PROFILE_FILE='{basename}.profraw' "
-                    f"./{basename} 2>&1"
-                )
-                run_result = self.run_command_in_container(test_dir, run_cmd)
+            if start_idx == -1 or end_idx == -1:
+                # 测试可能因容器级崩溃未执行
                 results.append({
                     "filename": filename,
                     "phase": "run",
-                    "success": run_result.success,
-                    "exit_code": run_result.exit_code,
-                    "stdout": run_result.stdout,
-                    "stderr": run_result.stderr,
-                    "duration": run_result.duration,
+                    "success": False,
+                    "exit_code": -1,
+                    "stdout": "",
+                    "stderr": "批量执行中未找到该测试的输出",
+                    "duration": 0,
                 })
+                continue
 
-            elif file_type == "sh":
-                # 直接执行
-                run_cmd = f"bash {filename} 2>&1"
-                run_result = self.run_command_in_container(
-                    test_dir, run_cmd, extra_packages=extra_packages,
-                )
-                results.append({
-                    "filename": filename,
-                    "phase": "run",
-                    "success": run_result.success,
-                    "exit_code": run_result.exit_code,
-                    "stdout": run_result.stdout,
-                    "stderr": run_result.stderr,
-                    "duration": run_result.duration,
-                })
+            # 提取输出内容（标记行之间）
+            test_output = raw_output[start_idx + len(start_tag):end_idx].strip()
+
+            # 从 end_tag 行提取 exit code
+            end_line = raw_output[end_idx:end_idx + len(end_tag) + 10]
+            exit_code = -1
+            with contextlib.suppress(ValueError, IndexError):
+                exit_code = int(end_line.split()[-1])
+
+            # 判断阶段：C 文件编译失败 vs 运行失败
+            phase = "run"
+            if file_type == "c" and exit_code != 0:
+                # 如果输出中有典型编译错误特征，标记为 compile 阶段
+                if "error:" in test_output and ("undefined reference" in test_output
+                        or "undeclared" in test_output
+                        or "expected" in test_output
+                        or "implicit declaration" in test_output):
+                    phase = "compile"
+
+            results.append({
+                "filename": filename,
+                "phase": phase,
+                "success": exit_code == 0,
+                "exit_code": exit_code,
+                "stdout": test_output,
+                "stderr": "",
+                "duration": 0,
+            })
 
         return results
 
