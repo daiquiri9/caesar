@@ -142,6 +142,11 @@ class TestResult:
             stderr=d.get("stderr", ""),
         )
 
+    @property
+    def error_excerpt(self) -> str:
+        """取 stderr 或 stdout 的前 1000 字符作为错误摘要"""
+        return (self.stderr or self.stdout)[:1000]
+
 
 @dataclass
 class RunReport:

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 
+from agents.base import BaseAgent
 from constants import DOCKER_BASE_PACKAGES, HEADER_PKG_MAP
 from llm_client import LLMClient
 from models import RunReport, TestResult
@@ -16,11 +17,11 @@ from utils.docker_manager import DockerManager
 logger = logging.getLogger(__name__)
 
 
-class RunnerAgent:
+class RunnerAgent(BaseAgent):
     """测试执行 Agent"""
 
-    def __init__(self, llm: LLMClient, config: dict, dockerfile_path: str):
-        self.llm = llm
+    def __init__(self, llm: LLMClient, prompts_dir: str, config: dict, dockerfile_path: str):
+        super().__init__(llm, prompts_dir)
         self.docker = DockerManager(config)
         self.dockerfile_path = dockerfile_path
         self._image_ready = False

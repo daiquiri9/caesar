@@ -208,6 +208,7 @@ class LLMClient:
                 data[key] = flat
         return data
 
+    @staticmethod
     def _repair_truncated_json(text: str) -> str:
         """尝试修复被截断的 JSON（关闭未闭合的括号）"""
         # 统计未闭合的括号

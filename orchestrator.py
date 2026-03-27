@@ -70,7 +70,7 @@ class Orchestrator:
         concurrency = config.get("designer", {}).get("concurrency", 1)
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.reviewer = ReviewerAgent(self.llm, prompts_dir)
-        self.runner = RunnerAgent(self.llm, config, dockerfile_path)
+        self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path)
 
     def run(self) -> bool:
         """执行完整的测试生成流程

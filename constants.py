@@ -64,6 +64,9 @@ BUILD_FILES = {"Makefile", "Makefile.in", "CMakeLists.txt", "configure.ac", "mes
 # tree-sitter 提取时排除的非库目录（不含公开 API）
 NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc", "docs"}
 
+# 源码遍历时排除的通用目录（read_project / extract_interfaces_structural 共用）
+SOURCE_EXCLUDE_DIRS = {".git", ".github", ".circleci", "build", "vendor", "po", ".deps"}
+
 # 编译时排除的目录/文件模式（docker_manager 用）
 TEST_DIR_EXCLUDE_PATTERNS = ("_test", "lib")
 TEST_FILE_PREFIX = "test_"

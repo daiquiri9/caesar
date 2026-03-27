@@ -183,8 +183,7 @@ class DockerManager:
         # 自动发现项目源码中的头文件目录，生成 -I 参数
         abs_test_dir = os.path.abspath(test_dir)
         workspace_dir = os.path.dirname(abs_test_dir)
-        include_flags = self._discover_include_dirs(workspace_dir)
-        source_files = self._discover_source_files(workspace_dir)
+        include_flags, source_files = self._discover_workspace(workspace_dir)
 
         if include_flags:
             logger.info(f"自动发现头文件目录: {include_flags}")
@@ -257,56 +256,30 @@ class DockerManager:
 
         return results
 
-    def _discover_include_dirs(self, workspace_dir: str) -> str:
-        """扫描 workspace 下所有 .h 文件，收集其所在目录作为 -I 参数
-
-        Args:
-            workspace_dir: 宿主机上的 workspace 目录
+    def _discover_workspace(self, workspace_dir: str) -> tuple[str, list[str]]:
+        """一次 os.walk 扫描 workspace，同时收集头文件目录和源文件
 
         Returns:
-            编译用的 -I 参数字符串，如 "-I /workspace/obmm/src/libobmm"
+            (include_flags, source_files) — 编译用 -I 参数字符串 + 容器内源文件列表
         """
-        include_dirs = set()
+        include_dirs: set[str] = set()
+        source_files: list[str] = []
+
         for root, _dirs, files in os.walk(workspace_dir):
+            rel_root = os.path.relpath(root, workspace_dir)
+            # 跳过测试目录和公共库目录
+            skip = any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS)
+
             for f in files:
                 if f.endswith(".h"):
-                    # 转换为容器内路径
-                    rel_path = os.path.relpath(root, workspace_dir)
-                    container_path = f"/workspace/{rel_path}"
-                    include_dirs.add(container_path)
+                    container_path = f"/workspace/{rel_root}"
+                    if not skip:
+                        include_dirs.add(container_path)
+                elif f.endswith(".c") and not f.startswith(TEST_FILE_PREFIX) and not skip:
+                    source_files.append(f"/workspace/{rel_root}/{f}")
 
-        # 排除测试目录本身
-        include_dirs = {
-            d for d in include_dirs
-            if not any(pat in d for pat in TEST_DIR_EXCLUDE_PATTERNS)
-        }
-
-        if not include_dirs:
-            return ""
-
-        return " ".join(f"-I {d}" for d in sorted(include_dirs))
-
-    def _discover_source_files(self, workspace_dir: str) -> list[str]:
-        """扫描 workspace 下项目源码 .c 文件（排除测试文件）
-
-        Args:
-            workspace_dir: 宿主机上的 workspace 目录
-
-        Returns:
-            容器内源文件路径列表，如 ["/workspace/obmm/src/libobmm/libobmm.c"]
-        """
-        source_files = []
-        for root, _dirs, files in os.walk(workspace_dir):
-            # 跳过测试目录和公共库目录
-            rel_root = os.path.relpath(root, workspace_dir)
-            if any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS):
-                continue
-            for f in files:
-                if f.endswith(".c") and not f.startswith(TEST_FILE_PREFIX):
-                    container_path = f"/workspace/{rel_root}/{f}"
-                    source_files.append(container_path)
-
-        return sorted(source_files)
+        include_flags = " ".join(f"-I {d}" for d in sorted(include_dirs)) if include_dirs else ""
+        return include_flags, sorted(source_files)
 
     def cleanup(self):
         """清理测试镜像"""

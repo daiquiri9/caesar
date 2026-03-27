@@ -8,7 +8,7 @@ import logging
 import os
 import re
 
-from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXTENSIONS
+from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXCLUDE_DIRS, SOURCE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +64,7 @@ def read_project(project_path: str) -> dict:
 
     for root, dirs, filenames in os.walk(project_path):
         # 排除 .git, .github, build, vendor 等目录
-        dirs[:] = [
-            d for d in dirs
-            if d not in {".git", ".github", ".circleci", "build", "vendor", "po", ".deps"}
-        ]
+        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
 
         for fname in filenames:
             abs_path = os.path.join(root, fname)
