@@ -37,7 +37,9 @@ class DesignerAgent(BaseAgent):
     def __init__(self, llm: LLMClient, prompts_dir: str, concurrency: int = DEFAULT_CONCURRENCY):
         super().__init__(llm, prompts_dir)
         self.concurrency = max(1, concurrency)
-        self._system_prompt = self._load_prompt("designer.md")
+        # 两阶段各自的 system prompt
+        self._text_prompt = self._load_prompt("designer_text.md")
+        self._code_prompt = self._load_prompt("designer_code.md")
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
 
@@ -259,7 +261,7 @@ class DesignerAgent(BaseAgent):
 只返回 Markdown 文本，不要包含代码。
 """
         messages = [
-            {"role": "system", "content": self._system_prompt},
+            {"role": "system", "content": self._text_prompt},
             {"role": "user", "content": user_message},
         ]
 
@@ -318,7 +320,7 @@ class DesignerAgent(BaseAgent):
 ```
 """
         messages = [
-            {"role": "system", "content": self._system_prompt},
+            {"role": "system", "content": self._code_prompt},
             {"role": "user", "content": user_message},
         ]
 
@@ -452,7 +454,7 @@ class DesignerAgent(BaseAgent):
 ```
 """
             messages = [
-                {"role": "system", "content": self._system_prompt},
+                {"role": "system", "content": self._code_prompt},
                 {"role": "user", "content": user_message},
             ]
 
