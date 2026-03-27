@@ -36,4 +36,5 @@ logs/
 # Docker 动态生成的扩展 Dockerfile
 Dockerfile.extended
 
+.ruff_cache/
 tmp/
