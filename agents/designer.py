@@ -25,6 +25,7 @@ from constants import (
     load_skill_guide,
     sanitize_name,
 )
+from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
 from utils.context_builder import build_interface_context, format_context_for_prompt
 
@@ -65,6 +66,7 @@ class DesignerAgent(BaseAgent):
         """
         self._structural = structural or {}
         self._project_path = project_path or ""
+        self._knowledge = load_knowledge(output_dir)
         project_name = interfaces.get("project", "unknown")
         interface_list = interfaces.get("interfaces", [])
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
@@ -294,6 +296,14 @@ class DesignerAgent(BaseAgent):
 {text_design}
 
 ## 代码规范
+"""
+        # 注入跨轮次知识（已知问题）
+        api_knowledge = query_knowledge(self._knowledge, api=iface_name)
+        if api_knowledge:
+            lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
+            user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
+
+        user_message += f"""
 
 1. CLI 相关测试优先使用 shell 脚本 (.sh)
 2. API/库函数测试使用 C 代码 (.c)

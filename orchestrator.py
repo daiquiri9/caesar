@@ -24,6 +24,12 @@ from constants import (
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
 )
+from knowledge import (
+    extract_knowledge,
+    load_knowledge,
+    merge_knowledge,
+    save_knowledge,
+)
 from llm_client import LLMClient
 from utils.report import (
     format_report_text,
@@ -210,6 +216,8 @@ class Orchestrator:
                     logger.warning(
                         f"Reviewer 发现 {len(issues)} 个问题需修复，交回 Designer"
                     )
+                    # 写入知识库
+                    self._accumulate_knowledge(issues, "reviewer", round_num)
                     feedback = issues
                     self._save_checkpoint(
                         PHASE_REVIEW_FAILED, interfaces, round_num, all_test_files,
@@ -242,6 +250,8 @@ class Orchestrator:
                     f"Runner: {run_result['failed']}/{run_result['total']} 个测试失败，"
                     f"交回 Designer 修复"
                 )
+                # 写入知识库
+                self._accumulate_knowledge(failures, "runner", round_num)
                 feedback = failures
                 self._save_checkpoint(
                     PHASE_RUNNER_FAILED, interfaces, round_num, all_test_files,
@@ -279,6 +289,21 @@ class Orchestrator:
         )
 
         return False
+
+    def _accumulate_knowledge(
+        self, issues: list[dict], source: str, round_num: int
+    ):
+        """从 issues 中提取知识条目并持久化"""
+        new_entries = extract_knowledge(issues, source, round_num)
+        if not new_entries:
+            return
+        existing = load_knowledge(self.output_dir)
+        merged = merge_knowledge(existing, new_entries)
+        save_knowledge(self.output_dir, merged)
+        logger.info(
+            f"[Knowledge] 从 {source} 提取 {len(new_entries)} 条新知识"
+            f"（总计 {len(merged)} 条）"
+        )
 
     def _generate_final_report(
         self, interfaces: dict, test_files: list[dict], run_result: dict | None

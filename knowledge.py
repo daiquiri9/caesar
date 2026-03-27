@@ -1,0 +1,172 @@
+"""知识存储模块
+
+跨轮次积累的结构化知识，供 Designer 在生成代码时参考。
+Reviewer 和 Runner 发现的高价值问题会被提取为知识条目，
+避免同类错误在后续轮次中重复出现。
+"""
+
+import json
+import logging
+import os
+import re
+
+logger = logging.getLogger(__name__)
+
+# 文件名
+KNOWLEDGE_FILE = "knowledge.json"
+
+# 已知问题模式分类
+PATTERN_NULL_CRASH = "null_crash"
+PATTERN_RESOURCE_LEAK = "resource_leak"
+PATTERN_API_MISUSE = "api_misuse"
+PATTERN_ASSERTION_LOGIC = "assertion_logic"
+PATTERN_COMPILE_ERROR = "compile_error"
+PATTERN_FRAMEWORK_MISUSE = "framework_misuse"
+
+# 从 runner/reviewer 输出中提取模式的确定性规则
+_EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
+    # (正则, 模式分类, 教训模板)
+    (re.compile(r"SIGSEGV|Segmentation fault|signal 11", re.I),
+     PATTERN_NULL_CRASH,
+     "传入非法指针导致 SIGSEGV，必须用 fork() 隔离崩溃测试"),
+    (re.compile(r"SIGABRT|signal 6|abort", re.I),
+     PATTERN_NULL_CRASH,
+     "触发 SIGABRT，需用 fork() 隔离异常终止测试"),
+    (re.compile(r"undefined reference|ld returned", re.I),
+     PATTERN_COMPILE_ERROR,
+     "链接错误，检查头文件和 -l 链接选项"),
+    (re.compile(r"implicit declaration|undeclared identifier", re.I),
+     PATTERN_COMPILE_ERROR,
+     "缺少头文件或 API 不存在，只使用接口清单中列出的函数"),
+    (re.compile(r"TEST_ASSERT_EQ|TEST_ASSERT_NEQ|TEST_ASSERT_NOT_NULL|TEST_ASSERT_NULL|TEST_ASSERT_STR", re.I),
+     PATTERN_FRAMEWORK_MISUSE,
+     "只能使用 TEST_ASSERT(cond, msg)，不存在 TEST_ASSERT_EQ 等变体"),
+    (re.compile(r"redefinition of ['\"]?TEST_|macro .TEST_ .redefined", re.I),
+     PATTERN_FRAMEWORK_MISUSE,
+     "禁止重定义 TEST_ASSERT/TEST_START/TEST_END 宏，必须用 #include lib_test.h"),
+    (re.compile(r"return 0.*TEST_END|TEST_END.*return 0", re.I),
+     PATTERN_ASSERTION_LOGIC,
+     "main() 必须 return TEST_END()，不能在 TEST_END() 后 return 0"),
+    (re.compile(r"TEST_ASSERT\s*\(\s*1\s*,", re.I),
+     PATTERN_ASSERTION_LOGIC,
+     "TEST_ASSERT(1, ...) 永远通过，是无效断言"),
+]
+
+
+def load_knowledge(output_dir: str) -> list[dict]:
+    """加载已有知识库"""
+    path = os.path.join(output_dir, KNOWLEDGE_FILE)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning(f"加载知识库失败: {e}")
+        return []
+
+
+def save_knowledge(output_dir: str, entries: list[dict]):
+    """保存知识库（合并去重后写入）"""
+    path = os.path.join(output_dir, KNOWLEDGE_FILE)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=2)
+    logger.info(f"[Knowledge] 知识库已更新: {len(entries)} 条 → {path}")
+
+
+def query_knowledge(entries: list[dict], api: str | None = None) -> list[dict]:
+    """按 API 名查询相关知识
+
+    返回: 与指定 API 相关的条目 + 所有通用条目（api 为空的）
+    """
+    if not entries:
+        return []
+    results = []
+    for entry in entries:
+        entry_api = entry.get("api", "")
+        if not entry_api or (api and entry_api == api):
+            results.append(entry)
+    return results
+
+
+def extract_knowledge(
+    issues: list[dict],
+    source: str,
+    round_num: int,
+) -> list[dict]:
+    """从 reviewer/runner 的 issues 中提取知识条目
+
+    使用确定性规则匹配，不依赖 LLM。
+
+    Args:
+        issues: reviewer 的 issues 或 runner 的 failures
+        source: 来源标识，如 "reviewer" 或 "runner"
+        round_num: 当前轮次
+
+    Returns:
+        提取到的知识条目列表
+    """
+    new_entries: list[dict] = []
+    seen: set[tuple[str, str]] = set()  # (api, pattern) 去重
+
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+
+        # 拼接所有文本字段用于匹配
+        text_parts = [
+            str(issue.get("detail", "")),
+            str(issue.get("error", "")),
+            str(issue.get("stderr", "")),
+            str(issue.get("stdout", "")),
+            str(issue.get("output", "")),
+        ]
+        text = " ".join(text_parts)
+        if not text.strip():
+            continue
+
+        # 提取关联的 API 名
+        api = issue.get("interface", issue.get("api", ""))
+        # 从文件名推断 API
+        if not api:
+            filename = issue.get("file", issue.get("filename", "")) or ""
+            if filename.startswith("test_"):
+                # test_cap_init_fun.001.c → cap_init
+                parts = filename.replace("test_", "", 1).split("_")
+                # 去掉最后的 category 和编号
+                if len(parts) >= 2:
+                    api = "_".join(parts[:-1]).split(".")[0]
+
+        for pattern_re, pattern_name, lesson_template in _EXTRACTION_RULES:
+            if pattern_re.search(text):
+                key = (api, pattern_name)
+                if key not in seen:
+                    seen.add(key)
+                    new_entries.append({
+                        "api": api,
+                        "pattern": pattern_name,
+                        "lesson": lesson_template,
+                        "source": f"{source}:round_{round_num}",
+                        "round": round_num,
+                    })
+
+    return new_entries
+
+
+def merge_knowledge(
+    existing: list[dict], new_entries: list[dict]
+) -> list[dict]:
+    """合并新知识到已有知识库（去重）
+
+    去重规则: 同一 (api, pattern) 只保留最新的条目
+    """
+    # 以 (api, pattern) 为 key，后出现的覆盖先出现的
+    index: dict[tuple[str, str], dict] = {}
+    for entry in existing:
+        key = (entry.get("api", ""), entry.get("pattern", ""))
+        index[key] = entry
+    for entry in new_entries:
+        key = (entry.get("api", ""), entry.get("pattern", ""))
+        index[key] = entry
+
+    return list(index.values())
