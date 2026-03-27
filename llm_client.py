@@ -288,22 +288,30 @@ class LLMClient:
 
         LLM 偶尔返回 {"issues": [[{...}, {...}]]} 而非 {"issues": [{...}, {...}]}，
         此方法在源头统一清洗，下游 Agent 无需各自防御。
+
+        注意：纯标量列表（如 ["问题1", "问题2"]）保持原样，不做清洗。
         """
         if not isinstance(data, dict):
             return data
         for key, value in data.items():
-            if isinstance(value, list):
-                flat: list[dict] = []
-                for item in value:
-                    if isinstance(item, dict):
-                        flat.append(item)
-                    elif isinstance(item, list):
-                        flat.extend(x for x in item if isinstance(x, dict))
-                if len(flat) != len(value):
-                    logger.warning(
-                        f"LLM 返回字段 '{key}' 含畸形数据，已清洗: {len(value)} → {len(flat)}"
-                    )
-                data[key] = flat
+            if not isinstance(value, list) or not value:
+                continue
+            # 纯标量列表（str/int/float）→ 保持原样
+            has_complex = any(isinstance(x, (dict, list)) for x in value)
+            if not has_complex:
+                continue
+            # 含 dict 或嵌套 list → 展平并过滤
+            flat: list[dict] = []
+            for item in value:
+                if isinstance(item, dict):
+                    flat.append(item)
+                elif isinstance(item, list):
+                    flat.extend(x for x in item if isinstance(x, dict))
+            if len(flat) != len(value):
+                logger.warning(
+                    f"LLM 返回字段 '{key}' 含畸形数据，已清洗: {len(value)} → {len(flat)}"
+                )
+            data[key] = flat
         return data
 
     @staticmethod
