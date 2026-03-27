@@ -70,6 +70,15 @@ description: 代码检视 - 从 Harness Engineering、设计模式和工程质�
 - [ ] import 是否都在文件顶部？
 - [ ] magic number 是否有常量定义？
 
+#### 2h. 数据管道契约一致性
+> 背景：`_sanitize_json_result` 假设所有 list 都是 `list[dict]`，但 `_inline_review` 的 prompt 定义 issues 为 `list[str]`，导致合法数据被静默清洗。此类 bug 单文件检视无法发现。
+
+- [ ] **公共数据处理函数**（清洗/序列化/校验）是否列出了所有调用方？各调用方传入的数据 schema 是否一致？
+- [ ] 如果同一函数被不同 schema 的调用方使用，是否有分支处理或类型判断？
+- [ ] **LLM prompt 定义的返回格式** 与 **消费该返回值的代码** 之间是否存在隐式假设冲突？
+- [ ] 查找方法：对每个做类型过滤的公共函数（如 `isinstance(x, dict)`），grep 所有调用方，确认无一被误杀
+
+
 ## 执行步骤
 
 // turbo-all
