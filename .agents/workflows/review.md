@@ -1,5 +1,5 @@
 ---
-description: 架构检视专家 - 从 Harness Engineering 和设计模式角度审查项目代码
+description: 代码检视 - 从 Harness Engineering、设计模式和工程质量三个维度审查项目代码
 ---
 
 # 架构检视 Workflow
@@ -52,6 +52,21 @@ description: 架构检视专家 - 从 Harness Engineering 和设计模式角度�
 - [ ] 外部调用（subprocess/网络）是否有超时和异常处理？
 - [ ] 文件写入是否原子化？
 
+#### 2e. 并发安全
+- [ ] 共享状态是否有锁保护？
+- [ ] 线程池异常是否正确传播？
+- [ ] 是否有竞态条件（如并发写同一文件）？
+
+#### 2f. 性能
+- [ ] 是否有不必要的重复 I/O（重复读文件、重复 listdir）？
+- [ ] 是否有 O(n²) 等低效算法？
+- [ ] 大循环中是否有可以提到循环外的计算？
+
+#### 2g. 代码卫生
+- [ ] 是否有未处理的 TODO/FIXME？
+- [ ] import 是否都在文件顶部？
+- [ ] magic number 是否有常量定义？
+
 ## 执行步骤
 
 // turbo-all
@@ -66,7 +81,7 @@ find <project_path> -name "*.py" -not -path "*/.venv/*" -not -path "*/workspace/
 cd <project_path> && .venv/bin/ruff check . --exclude=workspace --exclude=tmp --exclude=.venv --statistics
 ```
 
-3. 逐文件阅读，按上述 8 个子维度逐项检查
+3. 逐文件阅读，按上述 11 个子维度逐项检查
 
 4. 输出架构检视报告，包含：
    - 发现问题列表（按 Harness / Design 分类，标注严重性）
