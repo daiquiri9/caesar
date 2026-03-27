@@ -1,7 +1,7 @@
 """Reviewer Agent
 
 审查生成的测试用例。
-两阶段：覆盖性检查 + 代码质量检查。
+四阶段：覆盖性检查 → 静态语法 → 知识库匹配 → LLM 语义审查。
 """
 
 import json
@@ -21,6 +21,7 @@ from constants import (
     sanitize_name,
     test_file_prefix,
 )
+from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
 from models import ReviewIssue, ReviewReport
 
@@ -49,30 +50,34 @@ class ReviewerAgent(BaseAgent):
 
         all_issues: list[dict] = []
 
-        # 阶段 1: 覆盖性检查（LLM）
+        # 阶段 1: 覆盖性检查（确定性：文件名匹配）
         logger.info("[Reviewer] 阶段 1: 覆盖性检查")
         coverage_result = self._check_coverage(interfaces, test_dir)
         coverage_issues = coverage_result.get("issues", [])
         all_issues.extend(coverage_issues)
         logger.info(f"[Reviewer] 覆盖性检查: {len(coverage_issues)} 个问题")
 
-        # 阶段 2: 静态语法检查
+        # 阶段 2: 静态语法检查（确定性：正则 + bash -n + ShellCheck）
         logger.info("[Reviewer] 阶段 2: 静态语法检查")
         syntax_issues = self._check_syntax(test_dir)
         all_issues.extend(syntax_issues)
         logger.info(f"[Reviewer] 语法检查: {len(syntax_issues)} 个问题")
 
-        # 阶段 3: 代码逻辑检查（LLM）
-        logger.info("[Reviewer] 阶段 3: 代码逻辑检查")
+        # 阶段 3: 知识库匹配（确定性：已知问题回查，0 token）
+        logger.info("[Reviewer] 阶段 3: 知识库匹配")
+        knowledge_issues = self._check_known_issues(test_dir)
+        all_issues.extend(knowledge_issues)
+        logger.info(f"[Reviewer] 知识库匹配: {len(knowledge_issues)} 个问题")
+
+        # 阶段 4: LLM 语义审查（只聚焦确定性检查无法覆盖的逻辑问题）
+        logger.info("[Reviewer] 阶段 4: LLM 语义审查")
         code_result = self._check_code_quality(test_dir)
         code_issues = code_result.get("issues", [])
         all_issues.extend(code_issues)
-        logger.info(f"[Reviewer] 代码检查: {len(code_issues)} 个问题")
+        logger.info(f"[Reviewer] LLM 审查: {len(code_issues)} 个问题")
 
-        # 判断是否通过：所有 high/medium 问题都需要修复
-        # 防御纵深: 源头 (_sanitize_json_result) + 消费点双重过滤
-        # LLM 输出不可预测，单点清洗不够安全
-        all_issues = [i for i in all_issues if isinstance(i, dict)]
+        # 去重 + 过滤
+        all_issues = self._dedup_issues(all_issues)
         high_medium = [
             ReviewIssue.from_dict(i) for i in all_issues
             if i.get("severity", "medium") in ("high", "medium")
@@ -443,6 +448,71 @@ class ReviewerAgent(BaseAgent):
 
         return issues
 
+    def _check_known_issues(self, test_dir: str) -> list[dict]:
+        """知识库驱动检查：已知问题回查（0 token）
+
+        用 knowledge.json 中的已知模式匹配当前文件，
+        发现仍存在的问题直接报 issue，不需要 LLM。
+        """
+        knowledge = load_knowledge(test_dir)
+        if not knowledge:
+            return []
+
+        issues: list[dict] = []
+        for filename in os.listdir(test_dir):
+            if not filename.endswith((".c", ".sh")):
+                continue
+            filepath = os.path.join(test_dir, filename)
+            try:
+                with open(filepath, encoding="utf-8") as f:
+                    content = f.read()
+            except Exception:
+                continue
+
+            iface_name = self._extract_interface_from_filename(filename)
+            api_knowledge = query_knowledge(knowledge, api=iface_name)
+
+            for entry in api_knowledge:
+                pattern = entry.get("pattern", "")
+                lesson = entry.get("lesson", "")
+
+                # 按 pattern 做确定性匹配
+                hit = False
+                if pattern == "null_crash" and "longjmp" in content:
+                    hit = True
+                elif pattern == "framework_misuse":
+                    for macro in ("TEST_ASSERT_EQ", "TEST_ASSERT_NEQ", "TEST_ASSERT_NOT_NULL"):
+                        if macro in content:
+                            hit = True
+                            break
+                elif (pattern == "assertion_logic" and re.search(r'TEST_ASSERT\s*\(\s*1\s*,', content)) or (pattern == "compile_error" and "implicit declaration" in content):
+                    hit = True
+
+                if hit:
+                    issues.append({
+                        "type": f"knowledge_{pattern}",
+                        "severity": "high",
+                        "file": filename,
+                        "detail": f"[知识库] {lesson}",
+                        "suggestion": lesson,
+                    })
+
+        return issues
+
+    @staticmethod
+    def _dedup_issues(issues: list[dict]) -> list[dict]:
+        """按 (file, type) 去重，保留首次出现的 issue"""
+        # 先过滤非 dict
+        issues = [i for i in issues if isinstance(i, dict)]
+        seen: set[tuple[str, str]] = set()
+        deduped: list[dict] = []
+        for issue in issues:
+            key = (issue.get("file", ""), issue.get("type", ""))
+            if key not in seen:
+                seen.add(key)
+                deduped.append(issue)
+        return deduped
+
     def _check_code_quality(self, test_dir: str) -> dict:
         """用 LLM 做代码逻辑审查"""
         # 收集所有代码文件内容
@@ -472,11 +542,24 @@ class ReviewerAgent(BaseAgent):
                 for name, content in batch.items()
             )
 
-            user_message = f"""请审查以下测试代码的质量。
+            user_message = f"""请审查以下测试代码的**语义逻辑**。
+
+注意：以下问题已由静态检查覆盖，**不要重复报告**：
+- 语法错误（括号、分号等）
+- 反模式（longjmp、TEST_ASSERT_EQ、恒真断言）
+- 框架误用（缺少 lib_test.h、自定义宏）
+- 断言缺失（无 TEST_ASSERT）
+- 目标 API 未调用
+
+只聚焦：
+1. 断言逻辑是否正确验证了期望行为
+2. 边界条件是否覆盖（NULL、空、零、最大值）
+3. 资源管理（malloc/free 配对、文件关闭）
+4. fork 隔离是否正确（子进程测试 + 父进程验证）
 
 {files_text}
 
-请按照要求的 JSON 格式返回审查结果。重点检查语法、逻辑和安全问题。
+请按照要求的 JSON 格式返回审查结果。
 """
             messages = [
                 {"role": "system", "content": self._code_prompt},
