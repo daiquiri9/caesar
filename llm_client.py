@@ -13,7 +13,11 @@ from dataclasses import dataclass
 
 import requests
 
-from constants import LLM_FALLBACK_TIMEOUT_THRESHOLD, TIMEOUT_LLM_REQUEST
+from constants import (
+    LLM_FALLBACK_RECOVERY_SECONDS,
+    LLM_FALLBACK_TIMEOUT_THRESHOLD,
+    TIMEOUT_LLM_REQUEST,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +35,7 @@ class LLMClient:
     """LLM API 客户端，兼容 OpenAI /v1/chat/completions 接口
 
     支持多端点瀑布降级：连续超时 N 次后自动切换到下一个端点。
+    降级后每隔 N 秒回探主端点，优先使用高优先级端点。
     """
 
     def __init__(self, config: dict):
@@ -48,6 +53,7 @@ class LLMClient:
         # 瀑布降级状态（线程安全）
         self._endpoint_idx = 0
         self._consecutive_timeouts = 0
+        self._degraded_at: float = 0  # 离开主端点的时间戳
         self._lock = threading.Lock()
 
         ep = self._endpoints[0]
@@ -91,6 +97,8 @@ class LLMClient:
                 old_idx = self._endpoint_idx
                 self._endpoint_idx = (self._endpoint_idx + 1) % len(self._endpoints)
                 self._consecutive_timeouts = 0
+                if self._endpoint_idx != 0:
+                    self._degraded_at = time.time()
                 old_ep = self._endpoints[old_idx]
                 new_ep = self._endpoints[self._endpoint_idx]
                 logger.warning(
@@ -99,9 +107,20 @@ class LLMClient:
                 )
 
     def _record_success(self) -> None:
-        """成功后重置超时计数（留在当前端点）"""
+        """成功后重置超时计数；如果降级超过恢复间隔，回探主端点"""
         with self._lock:
             self._consecutive_timeouts = 0
+            if (self._endpoint_idx != 0
+                    and self._degraded_at > 0
+                    and time.time() - self._degraded_at >= LLM_FALLBACK_RECOVERY_SECONDS):
+                cur_ep = self._endpoints[self._endpoint_idx]
+                pri_ep = self._endpoints[0]
+                self._endpoint_idx = 0
+                self._degraded_at = 0
+                logger.info(
+                    f"降级已超过 {LLM_FALLBACK_RECOVERY_SECONDS}s，"
+                    f"从 {cur_ep.name} 回探主端点 {pri_ep.name}"
+                )
 
     def chat(
         self,
