@@ -38,6 +38,7 @@ FORBIDDEN_TEST_FRAMEWORKS = [
 # 超时配置（秒）
 # ============================================================
 TIMEOUT_LLM_REQUEST = 300       # LLM API 请求超时
+LLM_FALLBACK_TIMEOUT_THRESHOLD = 3  # 连续超时 N 次后切换备选 API
 TIMEOUT_DOCKER_INSPECT = 10     # docker image inspect
 TIMEOUT_DOCKER_BUILD = 600      # docker build
 TIMEOUT_DOCKER_CLEANUP = 30     # docker rmi 清理

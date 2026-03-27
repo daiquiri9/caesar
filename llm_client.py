@@ -7,11 +7,12 @@
 import json
 import logging
 import re
+import threading
 import time
 
 import requests
 
-from constants import TIMEOUT_LLM_REQUEST
+from constants import LLM_FALLBACK_TIMEOUT_THRESHOLD, TIMEOUT_LLM_REQUEST
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,41 @@ class LLMClient:
         self.max_retries = 5
         self.retry_delay = 5  # 秒
 
+        # 备选 API（连续超时后自动切换）
+        fb_cfg = config.get("llm_fallback", {})
+        self._fallback_url = fb_cfg.get("api_url", "")
+        self._fallback_key = fb_cfg.get("api_key", "")
+        self._fallback_model = fb_cfg.get("model", self.model)
+        self._consecutive_timeouts = 0
+        self._timeout_lock = threading.Lock()
+        self._using_fallback = False
+
         if not self.api_url:
             raise ValueError("LLM API URL 未配置，请检查 config.yaml 中的 llm.api_url")
+
+    def _active_endpoint(self) -> tuple[str, str, str]:
+        """返回当前生效的 (api_url, api_key, model)"""
+        if self._using_fallback and self._fallback_url:
+            return self._fallback_url, self._fallback_key, self._fallback_model
+        return self.api_url, self.api_key, self.model
+
+    def _record_timeout(self) -> None:
+        """记录一次超时，超过阈值时切换到备选 API"""
+        with self._timeout_lock:
+            self._consecutive_timeouts += 1
+            if (not self._using_fallback
+                    and self._fallback_url
+                    and self._consecutive_timeouts >= LLM_FALLBACK_TIMEOUT_THRESHOLD):
+                self._using_fallback = True
+                logger.warning(
+                    f"连续 {self._consecutive_timeouts} 次超时，"
+                    f"切换到备选 API: {self._fallback_url}"
+                )
+
+    def _record_success(self) -> None:
+        """成功后重置超时计数"""
+        with self._timeout_lock:
+            self._consecutive_timeouts = 0
 
     def chat(
         self,
@@ -50,14 +84,16 @@ class LLMClient:
         Returns:
             LLM 回复的文本内容
         """
+        url, key, model = self._active_endpoint()
+
         headers = {
             "Content-Type": "application/json",
         }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
 
         payload = {
-            "model": self.model,
+            "model": model,
             "messages": messages,
             "temperature": temperature if temperature is not None else self.temperature,
             "max_tokens": max_tokens if max_tokens is not None else self.max_tokens,
@@ -69,10 +105,10 @@ class LLMClient:
         for attempt in range(1, self.max_retries + 1):
             try:
                 logger.debug(f"LLM 请求 (尝试 {attempt}/{self.max_retries}), "
-                             f"消息数: {len(messages)}")
+                             f"消息数: {len(messages)}, 端点: {url}")
 
                 resp = requests.post(
-                    self.api_url,
+                    url,
                     headers=headers,
                     json=payload,
                     timeout=TIMEOUT_LLM_REQUEST,
@@ -104,9 +140,18 @@ class LLMClient:
                 if was_truncated:
                     logger.warning("LLM 输出被截断 (达到 max_tokens 限制)")
 
+                self._record_success()
                 return content, was_truncated
 
             except requests.exceptions.RequestException as e:
+                is_timeout = "timed out" in str(e).lower() or "timeout" in str(e).lower()
+                if is_timeout:
+                    self._record_timeout()
+                    # 切换后重新获取端点
+                    url, key, model = self._active_endpoint()
+                    headers["Authorization"] = f"Bearer {key}" if key else ""
+                    payload["model"] = model
+
                 logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay * attempt)
