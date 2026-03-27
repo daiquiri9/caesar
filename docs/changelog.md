@@ -139,15 +139,128 @@
 
 ---
 
+## 2026-03-26 项目命名与文档基建
+
+**背景**：项目正式命名、Harness 方法论文档化、检视工具标准化。
+
+### 命名与文档 (`70b0e0b` → `e0050ac`)
+
+- 全局 ctest-gen → **Caesar**（10 文件 15 处），日志文件名 `caesar.log`
+- **新增** `docs/harness_engineering.md`：Harness Engineering 方法论 4 维度总结
+- `docs/harness_engineering.md`（`8c71b7b`）：原则 2/3 升级（精准上下文→结构化上下文系统，Skill化→可控粒度分解）
+
+### 工作流 (`b95c6e6` → `0d4e43e`)
+
+- **新增** `.agents/workflows/review.md`：Harness 4 维 + 设计模式 7 维 = 11 子维度检视
+- 合并 `/python-review` 到 `/review`，新增 2e(并发安全) 2f(性能) 2g(代码卫生)
+
+---
+
+## 2026-03-26 两阶段测试生成
+
+**背景**：Designer 原来一步生成代码，LLM 容易"边想边写"导致质量不稳定。拆为先思考后编码。
+
+### Text → Code 两阶段 (`b503eab` → `10884c8`)
+
+- `designer.py`：`_generate_one()` 拆分为 `_generate_text()` + `_generate_code()`
+- **新增** `prompts/designer_text.md`：测试设计方法论（无代码规范）
+- **新增** `prompts/designer_code.md`：编码规范 + 错误预防模式（无设计方法论）
+- **删除** `prompts/designer.md`：已拆分，不再使用
+
+---
+
+## 2026-03-27 知识存储系统
+
+**背景**：失败模式跨轮次重复，需要持久化知识闭环。
+
+### Knowledge Store (`8f7760d`)
+
+- **新增** `knowledge.py`：8 条确定性提取规则，5 个核心函数 (load/save/query/extract/merge)
+- `orchestrator.py`：reviewer/runner 失败后自动 `extract_knowledge` → `merge` → `save`
+- `designer.py`：`_generate_code()` 注入已知问题到 prompt，避免同类错误重复
+
+---
+
+## 2026-03-27 Reviewer 升级 + Code Review
+
+**背景**：Reviewer 对齐 Harness 原则，确定性检查优先；全项目 code review 修复 7 项问题。
+
+### Reviewer 4 阶段 (`6156305` → `aa92a83`)
+
+- `reviewer.py`：新增阶段 3 知识库驱动检查（0 token），LLM prompt 精简排除 6 类已确定性覆盖的问题
+- 流程升级：覆盖性 → 语法 → 知识库 → LLM 语义（4 阶段）
+- `/review` workflow 对齐升级后的 Harness 原则
+
+### Code Review 修复 (`d069c5c`)
+
+| 编号 | 文件 | 改动 |
+|------|------|------|
+| P1 | `llm_client.py` | `_repair_truncated_json` 加 `@staticmethod`（bug fix） |
+| F1 | `docker_manager.py` | 合并双重 `os.walk` → `_discover_workspace` |
+| A1 | `runner.py` | 继承 `BaseAgent`，统一 Agent 架构 |
+| D1 | `models.py` | `TestResult.error_excerpt` property（DRY） |
+| D2 | `constants.py` / `source_reader.py` | `SOURCE_EXCLUDE_DIRS` 集中管理 |
+
+---
+
+## 2026-03-27 Docker 容器批量执行
+
+**背景**：每个测试文件独立 `docker run`，N 次容器启动开销过大。
+
+### 批量执行 (`0512646` → `ea1845f`)
+
+- `docker_manager.py`：`_build_batch_script()` 拼接所有测试为 1 个 shell 脚本，`_parse_batch_output()` 按 `===MARKER===` 分割解析
+- 每个测试用 subshell + `timeout TIMEOUT_TEST_EXEC` 隔离，一个崩溃不影响其他
+- `constants.py`：`TIMEOUT_TEST_EXEC = 120`（从硬编码 60 提升，消除魔鬼数字）
+
+---
+
+## 2026-03-27 LLM 多端点瀑布降级
+
+**背景**：主 API (zhipu) 频繁超时，需要自动切换备选端点。
+
+### 多端点 Waterfall (`b04f924` → `3ae5640`)
+
+- `llm_client.py`：`_Endpoint` dataclass + `_parse_endpoints()`（兼容旧单 api_url 配置）
+- 瀑布降级：zhipu → bailian → volcengine → 循环回 zhipu
+- 连续 `LLM_FALLBACK_TIMEOUT_THRESHOLD`(3) 次超时后切换，成功后重置计数留在当前端点
+- 降级恢复：离开主端点 `LLM_FALLBACK_RECOVERY_SECONDS`(300s) 后，下次成功自动回探主端点
+- `config.yaml`：`llm.endpoints[]` 有序列表配置
+
+---
+
+## 2026-03-27 数据清洗 Bug 修复与防御体系
+
+**背景**：`_sanitize_json_result` 假设所有 list 都是 `list[dict]`，误杀了 `_inline_review` 返回的 `list[str]` issues。跨模块隐式契约分歧，单文件检视无法发现。
+
+### Bug 修复 (`eb8b860`)
+
+- `llm_client.py`：纯标量列表（`list[str]`/`list[int]`）保持原样，只对含 dict/嵌套 list 的做展平清洗
+
+### 回归测试 (`f24e857`)
+
+- **新增** `tests/test_sanitize.py`：8 个测试用例覆盖所有已知 caller schema（str list / dict list / nested / mixed / 边界）
+
+### 检视规则 (`b62b4c4`)
+
+- `/review` 新增 **2h 数据管道契约一致性**：公共数据处理函数须列出所有调用方 + 校验 schema 一致性
+
+---
+
 ## 设计决策备忘
 
 1. **sec 类别已完全删除**：只保留 fun（功能）和 abn（异常）两类测试
 2. **共享库强制**：C 用 `../lib/lib_test.h`，Shell 用 `../lib/lib_test.sh`，禁止自定义宏/函数
 3. **Designer 并发**：`config.yaml` 的 `concurrency` 控制，默认 2（匹配 API 限制）
-4. **Reviewer 三阶段**：覆盖性（Python）→ 静态语法（bash -n + ShellCheck + 反模式 + 确定性验证）→ 代码逻辑（LLM）
+4. **Reviewer 四阶段**：覆盖性（Python）→ 语法（bash -n + ShellCheck + 反模式）→ 知识库（确定性匹配）→ 语义（LLM）
 5. **防截断策略**：每文件 ≤ 5 测试点 ≤ 150 行，先写 main()
 6. **`_inline_review` 保留**：Designer 生成后立即自检，减少 Reviewer 退回次数
-7. **LLM API**：已从 bigmodel.cn 切换到 `coding.dashscope.aliyuncs.com`
+7. **LLM 多端点瀑布降级**：`llm.endpoints[]` 有序列表，连续 3 次超时自动切换，300s 后回探主端点
 8. **Harness Engineering**：精准上下文 > 全量上下文；确定性检查优先于 LLM 检查
 9. **Skill 化**：新增测试类型只改 2 处（`skills/` 目录 + `constants.py`），0 代码改动
 10. **Lint 工具**：ruff 强制（requirements.txt），ShellCheck 可选（未安装自动跳过）
+11. **两阶段生成**：Designer 先 `_generate_text()`（设计方案）再 `_generate_code()`（可执行代码），思考与编码分离
+12. **知识闭环**：失败 → `extract_knowledge` → `knowledge.json` → 下轮 Designer prompt 注入，0 人工干预
+13. **数据管道契约**：公共清洗/过滤函数必须兼容所有 caller schema，回归测试兜底
+14. **Docker 批量执行**：N 测试 = 1 次 `docker run`，subshell + timeout 隔离
+
