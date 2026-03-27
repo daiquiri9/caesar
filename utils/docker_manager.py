@@ -16,6 +16,7 @@ from constants import (
     TIMEOUT_DOCKER_BUILD,
     TIMEOUT_DOCKER_CLEANUP,
     TIMEOUT_DOCKER_INSPECT,
+    TIMEOUT_TEST_EXEC,
 )
 
 logger = logging.getLogger(__name__)
@@ -200,7 +201,7 @@ class DockerManager:
         # 单次容器执行
         logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
         batch_result = self.run_command_in_container(
-            test_dir, batch_script, timeout=120 * len(test_files),
+            test_dir, batch_script, timeout=TIMEOUT_TEST_EXEC * len(test_files),
         )
 
         # 解析批量输出
@@ -243,12 +244,12 @@ class DockerManager:
                     f"(clang -o {basename} {filename} {src_str} "
                     f"{include_flags} {cov_flags} "
                     f"-Wall -Wno-error -lpthread 2>&1 && "
-                    f"timeout 60 ./{basename} 2>&1); "
+                    f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
             elif file_type == "sh":
                 parts.append(
-                    f"(timeout 60 bash {filename} 2>&1); "
+                    f"(timeout {TIMEOUT_TEST_EXEC} bash {filename} 2>&1); "
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
 

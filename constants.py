@@ -43,6 +43,7 @@ TIMEOUT_DOCKER_BUILD = 600      # docker build
 TIMEOUT_DOCKER_CLEANUP = 30     # docker rmi 清理
 TIMEOUT_SHELL_SYNTAX = 10       # bash -n 语法检查
 TIMEOUT_SHELLCHECK = 15         # shellcheck 静态分析
+TIMEOUT_TEST_EXEC = 120         # 单个测试用例执行超时
 
 # ============================================================
 # LLM 源码发送限制
