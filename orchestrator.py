@@ -10,6 +10,7 @@ import json
 import logging
 import os
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 
 from agents.analyzer import AnalyzerAgent
 from agents.designer import DesignerAgent
@@ -71,6 +72,23 @@ class Orchestrator:
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.reviewer = ReviewerAgent(self.llm, prompts_dir)
         self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path)
+
+        # 项目级日志: 所有 pipeline 输出写到 {output_dir}/caesar_{project}.log
+        self._setup_project_log()
+
+    def _setup_project_log(self):
+        """为当前项目添加独立日志文件（不影响全局日志）"""
+        os.makedirs(self.output_dir, exist_ok=True)
+        log_path = os.path.join(self.output_dir, f"caesar_{self.project_name}.log")
+        handler = RotatingFileHandler(
+            log_path, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+        ))
+        # 挂到根 logger，捕获所有子模块日志
+        logging.getLogger().addHandler(handler)
+        logger.info(f"项目日志: {log_path}")
 
     def run(self) -> bool:
         """执行完整的测试生成流程

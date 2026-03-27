@@ -537,6 +537,12 @@ class ReviewerAgent(BaseAgent):
 
         for i in range(0, len(file_items), batch_size):
             batch = dict(file_items[i : i + batch_size])
+            batch_num = i // batch_size + 1
+            total_batches = (len(file_items) + batch_size - 1) // batch_size
+            batch_names = ", ".join(batch.keys())
+            logger.info(
+                f"[Reviewer] LLM 审查 [{batch_num}/{total_batches}]: {batch_names}"
+            )
             files_text = "\n\n".join(
                 f"### {name}\n```{'c' if name.endswith('.c') else 'bash'}\n{content}\n```"
                 for name, content in batch.items()
