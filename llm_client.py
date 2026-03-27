@@ -1,7 +1,7 @@
 """LLM 客户端模块
 
 封装 OpenAI 兼容的 Chat Completions API 调用。
-支持重试、超时处理和 token 用量记录。
+支持重试、超时处理、多端点瀑布降级和 token 用量记录。
 """
 
 import json
@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import dataclass
 
 import requests
 
@@ -17,53 +18,89 @@ from constants import LLM_FALLBACK_TIMEOUT_THRESHOLD, TIMEOUT_LLM_REQUEST
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class _Endpoint:
+    """单个 LLM API 端点配置"""
+    name: str
+    api_url: str
+    api_key: str
+    model: str
+
+
 class LLMClient:
-    """LLM API 客户端，兼容 OpenAI /v1/chat/completions 接口"""
+    """LLM API 客户端，兼容 OpenAI /v1/chat/completions 接口
+
+    支持多端点瀑布降级：连续超时 N 次后自动切换到下一个端点。
+    """
 
     def __init__(self, config: dict):
         llm_cfg = config.get("llm", {})
-        self.api_url = llm_cfg.get("api_url", "")
-        self.api_key = llm_cfg.get("api_key", "")
-        self.model = llm_cfg.get("model", "")
         self.temperature = llm_cfg.get("temperature", 0.3)
         self.max_tokens = llm_cfg.get("max_tokens", 16384)
         self.max_retries = 5
         self.retry_delay = 5  # 秒
 
-        # 备选 API（连续超时后自动切换）
-        fb_cfg = config.get("llm_fallback", {})
-        self._fallback_url = fb_cfg.get("api_url", "")
-        self._fallback_key = fb_cfg.get("api_key", "")
-        self._fallback_model = fb_cfg.get("model", self.model)
+        # 解析端点列表（兼容旧配置: 单 api_url 字段）
+        self._endpoints = self._parse_endpoints(llm_cfg)
+        if not self._endpoints:
+            raise ValueError("LLM 端点未配置，请检查 config.yaml 中的 llm.endpoints")
+
+        # 瀑布降级状态（线程安全）
+        self._endpoint_idx = 0
         self._consecutive_timeouts = 0
-        self._timeout_lock = threading.Lock()
-        self._using_fallback = False
+        self._lock = threading.Lock()
 
-        if not self.api_url:
-            raise ValueError("LLM API URL 未配置，请检查 config.yaml 中的 llm.api_url")
+        ep = self._endpoints[0]
+        logger.info(f"[LLM] 主端点: {ep.name} ({ep.api_url}), 共 {len(self._endpoints)} 个端点")
 
-    def _active_endpoint(self) -> tuple[str, str, str]:
-        """返回当前生效的 (api_url, api_key, model)"""
-        if self._using_fallback and self._fallback_url:
-            return self._fallback_url, self._fallback_key, self._fallback_model
-        return self.api_url, self.api_key, self.model
+    @staticmethod
+    def _parse_endpoints(llm_cfg: dict) -> list[_Endpoint]:
+        """解析端点列表，兼容旧配置格式"""
+        endpoints: list[_Endpoint] = []
+
+        # 新格式: llm.endpoints 列表
+        for ep in llm_cfg.get("endpoints", []):
+            endpoints.append(_Endpoint(
+                name=ep.get("name", f"endpoint-{len(endpoints)}"),
+                api_url=ep.get("api_url", ""),
+                api_key=ep.get("api_key", ""),
+                model=ep.get("model", ""),
+            ))
+
+        # 兼容旧格式: llm.api_url 单字段
+        if not endpoints and llm_cfg.get("api_url"):
+            endpoints.append(_Endpoint(
+                name="primary",
+                api_url=llm_cfg["api_url"],
+                api_key=llm_cfg.get("api_key", ""),
+                model=llm_cfg.get("model", ""),
+            ))
+
+        return [ep for ep in endpoints if ep.api_url]
+
+    def _active_endpoint(self) -> _Endpoint:
+        """返回当前生效的端点"""
+        with self._lock:
+            return self._endpoints[self._endpoint_idx]
 
     def _record_timeout(self) -> None:
-        """记录一次超时，超过阈值时切换到备选 API"""
-        with self._timeout_lock:
+        """记录一次超时，超过阈值时切换到下一个端点"""
+        with self._lock:
             self._consecutive_timeouts += 1
-            if (not self._using_fallback
-                    and self._fallback_url
-                    and self._consecutive_timeouts >= LLM_FALLBACK_TIMEOUT_THRESHOLD):
-                self._using_fallback = True
+            if self._consecutive_timeouts >= LLM_FALLBACK_TIMEOUT_THRESHOLD:
+                old_idx = self._endpoint_idx
+                self._endpoint_idx = (self._endpoint_idx + 1) % len(self._endpoints)
+                self._consecutive_timeouts = 0
+                old_ep = self._endpoints[old_idx]
+                new_ep = self._endpoints[self._endpoint_idx]
                 logger.warning(
-                    f"连续 {self._consecutive_timeouts} 次超时，"
-                    f"切换到备选 API: {self._fallback_url}"
+                    f"端点 {old_ep.name} 连续 {LLM_FALLBACK_TIMEOUT_THRESHOLD} 次超时，"
+                    f"切换到 {new_ep.name} ({new_ep.api_url})"
                 )
 
     def _record_success(self) -> None:
-        """成功后重置超时计数"""
-        with self._timeout_lock:
+        """成功后重置超时计数（留在当前端点）"""
+        with self._lock:
             self._consecutive_timeouts = 0
 
     def chat(
@@ -84,31 +121,31 @@ class LLMClient:
         Returns:
             LLM 回复的文本内容
         """
-        url, key, model = self._active_endpoint()
-
-        headers = {
-            "Content-Type": "application/json",
-        }
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature if temperature is not None else self.temperature,
-            "max_tokens": max_tokens if max_tokens is not None else self.max_tokens,
-        }
-
-        if expect_json:
-            payload["response_format"] = {"type": "json_object"}
-
         for attempt in range(1, self.max_retries + 1):
+            ep = self._active_endpoint()
+
+            headers = {
+                "Content-Type": "application/json",
+            }
+            if ep.api_key:
+                headers["Authorization"] = f"Bearer {ep.api_key}"
+
+            payload = {
+                "model": ep.model,
+                "messages": messages,
+                "temperature": temperature if temperature is not None else self.temperature,
+                "max_tokens": max_tokens if max_tokens is not None else self.max_tokens,
+            }
+
+            if expect_json:
+                payload["response_format"] = {"type": "json_object"}
+
             try:
                 logger.debug(f"LLM 请求 (尝试 {attempt}/{self.max_retries}), "
-                             f"消息数: {len(messages)}, 端点: {url}")
+                             f"消息数: {len(messages)}, 端点: {ep.name}")
 
                 resp = requests.post(
-                    url,
+                    ep.api_url,
                     headers=headers,
                     json=payload,
                     timeout=TIMEOUT_LLM_REQUEST,
@@ -147,12 +184,9 @@ class LLMClient:
                 is_timeout = "timed out" in str(e).lower() or "timeout" in str(e).lower()
                 if is_timeout:
                     self._record_timeout()
-                    # 切换后重新获取端点
-                    url, key, model = self._active_endpoint()
-                    headers["Authorization"] = f"Bearer {key}" if key else ""
-                    payload["model"] = model
 
-                logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}): {e}")
+                logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}, "
+                               f"端点: {ep.name}): {e}")
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay * attempt)
                 else:
