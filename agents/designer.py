@@ -24,6 +24,7 @@ from constants import (
     TEST_LIB_FILES,
     load_skill_guide,
     sanitize_name,
+    test_file_prefix,
 )
 from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
