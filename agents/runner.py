@@ -41,7 +41,7 @@ class RunnerAgent(BaseAgent):
 
         # 1. 确保测试镜像就绪
         if not self._image_ready:
-            self._prepare_image(test_files)
+            self._prepare_image(test_dir, test_files)
 
         # 2. 筛选可执行文件（排除 .md 文件）
         executable_files = [
@@ -83,7 +83,7 @@ class RunnerAgent(BaseAgent):
 
         return result
 
-    def _prepare_image(self, test_files: list[dict]):
+    def _prepare_image(self, test_dir: str, test_files: list[dict]):
         """准备测试镜像（识别依赖并构建）"""
         # 收集项目特定依赖（运行时安装，不烘焙到镜像）
         all_deps = set()
@@ -92,7 +92,7 @@ class RunnerAgent(BaseAgent):
             all_deps.update(deps)
 
         logger.info("[Runner] 分析测试依赖...")
-        extra_deps = self._analyze_dependencies(test_files)
+        extra_deps = self._analyze_dependencies(test_dir, test_files)
         all_deps.update(extra_deps)
 
         self._extra_packages = [p for p in all_deps if p and p not in DOCKER_BASE_PACKAGES]
@@ -108,15 +108,20 @@ class RunnerAgent(BaseAgent):
 
         self._image_ready = True
 
-    def _analyze_dependencies(self, test_files: list[dict]) -> set:
+    def _analyze_dependencies(self, test_dir: str, test_files: list[dict]) -> set:
         """从测试文件的 #include 推断系统依赖"""
         deps = set()
         for tf in test_files:
             if tf.get("type") != "c":
                 continue
-            filename = tf.get("filename", "")
+            filepath = os.path.join(test_dir, tf.get("filename", ""))
+            try:
+                with open(filepath, encoding="utf-8") as f:
+                    content = f.read()
+            except Exception:
+                continue
             for header, pkg in HEADER_PKG_MAP.items():
-                if header in filename.lower():
+                if header in content:
                     deps.add(pkg)
         return deps
 
