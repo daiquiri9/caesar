@@ -493,7 +493,12 @@ class DesignerAgent(BaseAgent):
             text_content = tc.get("text_content", "")
             code_content = tc.get("code_content", "")
 
-            if not tc_id:
+            # 规范化 tc_id：从 interface+category 重新推导，不信任 LLM 编的名字
+            iface_name = tc.get("interface", "")
+            if iface_name:
+                safe_name = sanitize_name(iface_name)
+                tc_id = test_file_prefix(safe_name, category) + ".001"
+            elif not tc_id:
                 counters[category] = counters.get(category, 0) + 1
                 tc_id = f"test_unknown_{category}.{counters[category]:03d}"
 
