@@ -246,11 +246,16 @@ class DockerManager:
                     f"--checks='{tidy_checks}' "
                     f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
                 )
-                # 编译 + 执行，用 subshell 隔离
-                parts.append(
-                    f"(clang -o {basename} {filename} {src_str} "
+                # clang -fixit: 编译失败时尝试自动修复再重试
+                compile_cmd = (
+                    f"clang -o {basename} {filename} {src_str} "
                     f"{include_flags} {cov_flags} "
-                    f"-Wall -Wno-error -lpthread 2>&1 && "
+                    f"-Wall -Wno-error -lpthread"
+                )
+                parts.append(
+                    f"({compile_cmd} 2>&1 || "
+                    f"(clang -fsyntax-only -fixit {filename} {include_flags} 2>/dev/null && "
+                    f"{compile_cmd} 2>&1) && "
                     f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
