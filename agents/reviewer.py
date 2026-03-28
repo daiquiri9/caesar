@@ -1,7 +1,8 @@
 """Reviewer Agent
 
-审查生成的测试用例。
+审查生成的测试用例（仅检测不可自动修复的问题）。
 四阶段：覆盖性检查 → 静态语法 → 知识库匹配 → LLM 语义审查。
+确定性可修复问题由 auto_fixer 在审查前处理。
 """
 
 import json
@@ -12,9 +13,7 @@ import subprocess
 
 from agents.base import BaseAgent
 from constants import (
-    FORBIDDEN_TEST_FRAMEWORKS,
     TEST_CATEGORY_KEYS,
-    TEST_LIB_C_INCLUDE,
     TEST_LIB_FILES,
     TIMEOUT_SHELL_SYNTAX,
     TIMEOUT_SHELLCHECK,
@@ -301,13 +300,13 @@ class ReviewerAgent(BaseAgent):
         return issues
 
     def _check_c_basic(self, filename: str, filepath: str) -> list[dict]:
-        """基本 C 代码检查 + 反模式检测（纯正则，0 token 消耗）"""
+        """C 代码静态检查（仅检测 auto_fixer 无法修复的问题）"""
         issues: list[dict] = []
         try:
             with open(filepath, encoding="utf-8") as f:
                 content = f.read()
 
-            # --- 原有检查（收集所有问题，不 early return）---
+            # 缺 main() — 需要 LLM 生成
             if "main" not in content and "int main" not in content:
                 issues.append({
                     "type": "missing_main",
@@ -317,30 +316,8 @@ class ReviewerAgent(BaseAgent):
                     "suggestion": "添加 int main() 函数",
                 })
 
-            for lib in FORBIDDEN_TEST_FRAMEWORKS:
-                if lib in content:
-                    issues.append({
-                        "type": "forbidden_dependency",
-                        "severity": "high",
-                        "file": filename,
-                        "detail": f"使用了禁止的外部测试框架: {lib}",
-                        "suggestion": "使用内置的 TEST_ASSERT 宏替代外部测试框架",
-                    })
-
-            if TEST_LIB_C_INCLUDE not in content:
-                if "#define TEST_ASSERT" in content or "#define TEST_START" in content:
-                    issues.append({
-                        "type": "missing_shared_lib",
-                        "severity": "high",
-                        "file": filename,
-                        "detail": "未使用共享测试库，自行定义了测试宏",
-                        "suggestion": '删除自定义的测试宏，改为 #include "../lib/lib_test.h"',
-                    })
-
-            # --- 反模式静态检测（从 286 条 review issue 提取的 7 大模式）---
+            # 反模式检测（仅不可自动修复的模式）
             issues.extend(self._check_anti_patterns(filename, content))
-
-            # --- P1 确定性验证 ---
 
             # 断言充分性: C 测试必须有至少 1 个 TEST_ASSERT
             assert_count = len(re.findall(r'\bTEST_ASSERT\s*\(', content))
@@ -353,7 +330,7 @@ class ReviewerAgent(BaseAgent):
                     "suggestion": "添加至少一个 TEST_ASSERT(condition, message) 验证被测接口的行为",
                 })
 
-            # 目标 API 调用检查: 测试文件必须包含目标函数调用
+            # 目标 API 调用检查
             iface_name = self._extract_interface_from_filename(filename)
             if iface_name and not re.search(rf'\b{re.escape(iface_name)}\s*\(', content):
                 issues.append({
@@ -371,20 +348,10 @@ class ReviewerAgent(BaseAgent):
 
     @staticmethod
     def _check_anti_patterns(filename: str, content: str) -> list[dict]:
-        """正则检测 C 用例中的反复出现的反模式"""
+        """检测不可自动修复的反模式（可修复模式由 auto_fixer 处理）"""
         issues: list[dict] = []
 
-        # 7a: TEST_END() 返回值未被 return
-        if re.search(r'TEST_END\(\)\s*;\s*\n\s*return\s+0', content):
-            issues.append({
-                "type": "logic_error",
-                "severity": "high",
-                "file": filename,
-                "detail": "TEST_END() 返回值被忽略，main 直接 return 0 导致测试永远 PASS",
-                "suggestion": "改为 return TEST_END();",
-            })
-
-        # 7d: longjmp in signal handler
+        # longjmp in signal handler — 需要 fork 重写，不能自动修
         if re.search(r'void\s+\w*handler\w*.*\{[^}]*longjmp', content, re.DOTALL):
             issues.append({
                 "type": "safety_issue",
@@ -394,17 +361,7 @@ class ReviewerAgent(BaseAgent):
                 "suggestion": "改用 fork() 隔离 crash 测试",
             })
 
-        # 7e: exit() in fork child (should be _exit)
-        if 'fork()' in content and re.search(r'\bexit\s*\(', content) and '_exit' not in content:
-            issues.append({
-                "type": "logic_error",
-                "severity": "medium",
-                "file": filename,
-                "detail": "fork 子进程中使用 exit() 会 flush 父进程 stdio 缓冲",
-                "suggestion": "改用 _exit() 避免缓冲区干扰",
-            })
-
-        # 7f: tautological assertion
+        # tautological assertion — 需要理解业务逻辑
         if re.search(r'TEST_ASSERT\s*\(\s*\(.*<.*\)\s*\|\|\s*\(.*==.*\)\s*\|\|\s*\(.*>.*\)', content):
             issues.append({
                 "type": "logic_error",
@@ -414,17 +371,7 @@ class ReviewerAgent(BaseAgent):
                 "suggestion": "断言应检查具体的期望值，如 TEST_ASSERT(x == 0)",
             })
 
-        # 7g: SIGSEGC typo
-        if 'SIGSEGC' in content:
-            issues.append({
-                "type": "syntax_error",
-                "severity": "high",
-                "file": filename,
-                "detail": "SIGSEGC 不存在，应为 SIGSEGV（编译错误）",
-                "suggestion": "将 SIGSEGC 改为 SIGSEGV",
-            })
-
-        # 7c: compare == ±1 (should check sign only)
+        # compare == ±1 — 需要理解 API 语义
         if re.search(r'compare.*==\s*-?1\b', content):
             issues.append({
                 "type": "logic_error",
@@ -433,18 +380,6 @@ class ReviewerAgent(BaseAgent):
                 "detail": "比较函数返回值不保证是 ±1（memcmp 可返回任意正/负值）",
                 "suggestion": "改为检查符号: > 0 或 < 0",
             })
-
-        # 7i: undefined macros (only TEST_ASSERT/TEST_START/TEST_END exist)
-        for bad_macro in ("TEST_ASSERT_EQ", "TEST_ASSERT_NEQ", "TEST_ASSERT_NOT_NULL"):
-            if bad_macro in content:
-                issues.append({
-                    "type": "syntax_error",
-                    "severity": "high",
-                    "file": filename,
-                    "detail": f"{bad_macro} 未定义，lib_test.h 仅提供 TEST_ASSERT(cond, msg)",
-                    "suggestion": "改用 TEST_ASSERT(condition, message)",
-                })
-                break  # 同一文件报一次即可
 
         return issues
 
