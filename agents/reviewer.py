@@ -143,8 +143,56 @@ class ReviewerAgent(BaseAgent):
                         "detail": f"{f} 没有对应的 .c 或 .sh 文件",
                         "suggestion": "生成对应的自动化测试代码",
                     })
+                    continue
+
+                # .md↔.c 测试点数量一致性检查
+                code_file = base + ".c" if (base + ".c") in test_files else base + ".sh"
+                md_path = os.path.join(test_dir, f)
+                code_path = os.path.join(test_dir, code_file)
+                md_points = self._count_md_test_points(md_path)
+                code_points = self._count_code_test_calls(code_path)
+                if md_points > 0 and code_points > 0 and code_points < md_points:
+                    issues.append({
+                        "type": "design_code_mismatch",
+                        "file": code_file,
+                        "detail": (
+                            f"{f} 设计了 {md_points} 个测试点，"
+                            f"但 {code_file} 只实现了 {code_points} 个"
+                        ),
+                        "suggestion": "补充缺失的测试函数实现",
+                    })
 
         return {"status": "pass" if not issues else "fail", "issues": issues}
+
+    @staticmethod
+    def _count_md_test_points(md_path: str) -> int:
+        """计算 .md 中的测试点数量（支持两种格式）"""
+        try:
+            with open(md_path, encoding="utf-8") as f:
+                content = f.read()
+            # 格式 1: "### 测试点 N: ..."
+            # 格式 2: "N. **...**"
+            import re
+            count = len(re.findall(r'^(?:### 测试点|\d+\. \*\*)', content, re.MULTILINE))
+            return count
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _count_code_test_calls(code_path: str) -> int:
+        """计算 .c/.sh 中 main 函数里的 test_xxx() 调用数量"""
+        try:
+            with open(code_path, encoding="utf-8") as f:
+                content = f.read()
+            import re
+            if code_path.endswith(".c"):
+                # C: main 里的 test_xxx(); 调用
+                return len(re.findall(r'^\s+test_[a-z_]+\(\);', content, re.MULTILINE))
+            else:
+                # Shell: test_xxx 函数调用
+                return len(re.findall(r'^test_[a-z_]+$', content, re.MULTILINE))
+        except Exception:
+            return 0
 
     @staticmethod
     def _extract_interface_from_filename(filename: str) -> str:
