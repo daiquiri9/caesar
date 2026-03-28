@@ -57,9 +57,14 @@ You MUST return a valid JSON with this structure:
 
 ## CRITICAL: Prevent Common Errors
 
-### 1. Prevent code truncation (most important!)
-- **Limit each test file to at most 5 test points (functions)** — do not write long test files
-- **Each test function MUST have a `/* @test_point N: description */` comment** directly above it:
+### 1. Code structure (most important!)
+- **每个测试点必须是独立的 `static void` 函数**，main() 只负责调用
+- **禁止将测试逻辑内联在 main() 中** — 这会导致自动化计数失败
+- **每个测试函数上方必须有 `/* @test_point N: description */` 注解**
+- 每个文件最多 **10 个测试点**
+- 每个测试函数不超过 30 行
+- 总代码不超过 300 行
+
 ```c
 /* @test_point 1: NULL input causes crash */
 static void test_null_input(void) {
@@ -70,12 +75,28 @@ static void test_null_input(void) {
 static void test_empty_string(void) {
     ...
 }
+
+int main(void) {
+    TEST_START("test_xxx.001");
+    test_null_input();
+    test_empty_string();
+    return TEST_END();
+}
 ```
-- The `@test_point` annotation is mandatory — it enables automated design↔code consistency checking
-- **Always write `main()` function FIRST**, then fill in test functions — never leave main() to the end
-- Keep each test function short (< 30 lines)
-- Avoid long string literals in TEST_ASSERT messages — keep messages under 60 characters
-- Total code_content must stay under 150 lines
+
+❌ **禁止这种写法**（内联在 main 里）：
+```c
+int main(void) {
+    TEST_START("test_xxx.001");
+    /* Test 1: ... */
+    some_api();
+    TEST_ASSERT(...);
+    /* Test 2: ... */
+    some_api();
+    TEST_ASSERT(...);
+    return TEST_END();
+}
+```
 
 ### 2. Prevent resource leaks
 - Every resource acquisition must have a matching release in cleanup (e.g. malloc↔free, open↔close, mmap↔munmap)

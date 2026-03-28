@@ -424,6 +424,22 @@ class ReviewerAgent(BaseAgent):
                 "suggestion": "改为检查符号: > 0 或 < 0",
             })
 
+        # 内联测试：没有 @test_point 注解，但 main 里有 TEST_ASSERT
+        # （测试逻辑应该拆成独立函数，不要内联在 main 里）
+        if filename.endswith(".c"):
+            has_test_point = "@test_point" in content
+            has_assert_in_main = bool(re.search(
+                r'int\s+main\s*\([^)]*\)\s*\{[^}]*TEST_ASSERT', content, re.DOTALL
+            ))
+            if not has_test_point and has_assert_in_main:
+                issues.append({
+                    "type": "structure_violation",
+                    "file": filename,
+                    "detail": "测试逻辑内联在 main() 中，缺少 @test_point 注解和独立测试函数",
+                    "suggestion": "每个测试点拆成 static void test_xxx(void) 函数，"
+                                  "main() 只调用这些函数",
+                })
+
         return issues
 
     def _check_known_issues(self, test_dir: str) -> list[dict]:
