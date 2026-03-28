@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, dataclass, field, fields as dc_fields
+from dataclasses import asdict, dataclass, field
+from dataclasses import fields as dc_fields
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,6 @@ class ReviewReport:
     """审查报告"""
     status: str                        # "pass" | "fail"
     total_issues: int = 0
-    high_medium_issues: int = 0
     issues: list[ReviewIssue] = field(default_factory=list)
 
     @classmethod
@@ -129,7 +129,6 @@ class ReviewReport:
         return cls(
             status=d.get("status", "unknown"),
             total_issues=d.get("total_issues", 0),
-            high_medium_issues=d.get("high_medium_issues", 0),
             issues=[ReviewIssue.from_dict(i) for i in d.get("issues", [])],
         )
 

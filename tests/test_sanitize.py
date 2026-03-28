@@ -1,11 +1,10 @@
 """llm_client._sanitize_json_result 回归测试
 
 背景：该函数曾假设所有 list 字段都是 list[dict]，导致
-_inline_review 的 list[str] issues 被静默清洗为空列表。
+纯标量列表（list[str]/list[int]）被静默清洗为空列表。
 此测试确保各 caller 的 schema 均不被误杀。
 """
 
-import pytest
 
 from llm_client import LLMClient
 
@@ -15,9 +14,9 @@ sanitize = LLMClient._sanitize_json_result
 class TestSanitizeJsonResult:
     """覆盖所有已知 caller schema 的回归测试"""
 
-    # ── inline_review 场景 (list[str]) ──────────────────────
+    # ── 纯标量列表场景 (list[str]) ──────────────────────
     def test_str_list_preserved(self):
-        """inline_review 返回 issues: list[str] — 不得清洗"""
+        """纯字符串列表不得清洗"""
         data = {"status": "fixed", "issues": ["缺少断言", "头文件路径错误"], "code_content": "..."}
         result = sanitize(data)
         assert result["issues"] == ["缺少断言", "头文件路径错误"]

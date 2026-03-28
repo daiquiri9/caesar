@@ -86,8 +86,9 @@ Harness:  LLM 生成 → 正则/AST/lint/编译器 验证 → 结构化反馈给
 ### 正确做法：分阶段、分职责
 
 ```
-阶段分解:  _generate_text() → _generate_code() → _inline_review()
-                 ↑ 想清楚测什么       ↑ 翻译为代码          ↑ 确定性检查
+阶段分解:  _generate_text() → _generate_code()
+                 ↑ 想清楚测什么       ↑ 翻译为代码
+                 (审查由独立的 Reviewer Agent 负责，不在 Designer 内)
 
 场景分治:  skills/fun/guide.md (功能测试)
            skills/abn/guide.md (异常测试)

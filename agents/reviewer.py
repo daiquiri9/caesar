@@ -89,7 +89,6 @@ class ReviewerAgent(BaseAgent):
         report = ReviewReport(
             status=status,
             total_issues=len(issues),
-            high_medium_issues=len(issues),
             issues=issues,
         )
 
@@ -172,7 +171,6 @@ class ReviewerAgent(BaseAgent):
                 content = f.read()
             # 格式 1: "### 测试点 N: ..."
             # 格式 2: "N. **...**"
-            import re
             count = len(re.findall(r'^(?:### 测试点|\d+\. \*\*)', content, re.MULTILINE))
             return count
         except Exception:
@@ -184,7 +182,6 @@ class ReviewerAgent(BaseAgent):
         try:
             with open(code_path, encoding="utf-8") as f:
                 content = f.read()
-            import re
             return len(re.findall(r'@test_point\s+\d+', content))
         except Exception:
             return 0
@@ -321,7 +318,6 @@ class ReviewerAgent(BaseAgent):
         try:
             findings = json.loads(result.stdout)
             for finding in findings:
-                level = finding.get("level", "warning")
                 msg = finding.get("message", "")
                 line = finding.get("line", 0)
                 code = finding.get("code", 0)
@@ -507,8 +503,8 @@ class ReviewerAgent(BaseAgent):
 
     def _check_code_quality(self, test_dir: str) -> dict:
         """阶段 4: LLM 语义审查（每个文件独立调用，精准上下文）"""
-        from concurrent.futures import ThreadPoolExecutor, as_completed
         import threading
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
         # 收集所有代码文件
         code_files = {}

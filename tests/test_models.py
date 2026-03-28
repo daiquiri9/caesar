@@ -53,7 +53,7 @@ def test_review_issue_roundtrip():
     assert issue.suggestion == "生成 abn 测试"
 
     # round-trip through ReviewReport
-    report = ReviewReport(status="fail", total_issues=1, high_medium_issues=1, issues=[issue])
+    report = ReviewReport(status="fail", total_issues=1, issues=[issue])
     out = report.to_dict()
     assert out["issues"][0]["interface"] == "uuid_clear"
     assert out["issues"][0]["suggestion"] == "生成 abn 测试"
