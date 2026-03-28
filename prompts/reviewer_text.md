@@ -26,7 +26,6 @@ Return a valid JSON object:
   "issues": [
     {
       "type": "coverage_gap | mismatch | logic_error | missing_pair",
-      "severity": "high | medium | low",
       "file": "affected file name (if applicable)",
       "interface": "related interface name",
       "detail": "Description of the issue",
@@ -38,7 +37,7 @@ Return a valid JSON object:
 
 ## Rules
 
-1. Set status to "pass" ONLY if there are zero issues with severity "high" or "medium"
+1. Set status to "pass" ONLY if there are zero issues
 2. A coverage_gap means an interface is missing test cases for one or more categories
 3. A mismatch means the code doesn't match what the text case describes
 4. A missing_pair means a .md file exists without a corresponding .c/.sh (or vice versa)
