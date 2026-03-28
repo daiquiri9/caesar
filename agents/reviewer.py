@@ -32,7 +32,6 @@ class ReviewerAgent(BaseAgent):
 
     def __init__(self, llm: LLMClient, prompts_dir: str):
         super().__init__(llm, prompts_dir)
-        self._text_prompt = self._load_prompt("reviewer_text.md")
         self._code_prompt = self._load_prompt("reviewer_code.md")
 
     def run(self, interfaces: dict, test_dir: str) -> dict:
@@ -141,7 +140,7 @@ class ReviewerAgent(BaseAgent):
                 if not has_code:
                     issues.append({
                         "type": "missing_pair",
-                        "severity": "medium",
+                        "severity": "high",
                         "file": f,
                         "detail": f"{f} 没有对应的 .c 或 .sh 文件",
                         "suggestion": "生成对应的自动化测试代码",
@@ -286,7 +285,7 @@ class ReviewerAgent(BaseAgent):
             findings = json.loads(result.stdout)
             for finding in findings:
                 level = finding.get("level", "warning")
-                severity = "high" if level == "error" else "medium"
+                severity = "high"  # shellcheck 产出均为确定性问题
                 msg = finding.get("message", "")
                 line = finding.get("line", 0)
                 code = finding.get("code", 0)
@@ -390,7 +389,7 @@ class ReviewerAgent(BaseAgent):
         if re.search(r'compare.*==\s*-?1\b', content):
             issues.append({
                 "type": "logic_error",
-                "severity": "medium",
+                "severity": "high",
                 "file": filename,
                 "detail": "比较函数返回值不保证是 ±1（memcmp 可返回任意正/负值）",
                 "suggestion": "改为检查符号: > 0 或 < 0",
