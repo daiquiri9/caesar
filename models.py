@@ -11,7 +11,21 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+import logging
+from dataclasses import asdict, dataclass, field, fields as dc_fields
+
+logger = logging.getLogger(__name__)
+
+
+def _warn_dropped_fields(cls: type, d: dict) -> None:
+    """检测 from_dict 过程中将被丢弃的字段，开发期尽早暴露数据管道断裂。"""
+    known = {f.name for f in dc_fields(cls)}
+    extra = set(d.keys()) - known
+    if extra:
+        logger.warning(
+            f"[数据契约] {cls.__name__}.from_dict: 丢弃未知字段 {sorted(extra)}，"
+            "请检查是否需要在 dataclass 中添加这些字段"
+        )
 
 
 # ============================================================
@@ -28,6 +42,7 @@ class InterfaceInfo:
 
     @classmethod
     def from_dict(cls, d: dict) -> InterfaceInfo:
+        _warn_dropped_fields(cls, d)
         return cls(
             name=d.get("name", "unknown"),
             file=d.get("file", ""),
@@ -69,6 +84,7 @@ class TestFileInfo:
 
     @classmethod
     def from_dict(cls, d: dict) -> TestFileInfo:
+        _warn_dropped_fields(cls, d)
         return cls(
             filename=d.get("filename", ""),
             type=d.get("type", "c"),
@@ -91,6 +107,7 @@ class ReviewIssue:
 
     @classmethod
     def from_dict(cls, d: dict) -> ReviewIssue:
+        _warn_dropped_fields(cls, d)
         return cls(
             type=d.get("type", "unknown"),
             detail=d.get("detail", ""),
@@ -137,6 +154,7 @@ class TestResult:
 
     @classmethod
     def from_dict(cls, d: dict) -> TestResult:
+        _warn_dropped_fields(cls, d)
         return cls(
             filename=d.get("filename", "unknown"),
             success=d.get("success", False),
