@@ -337,16 +337,28 @@ class ReviewerAgent(BaseAgent):
                     "suggestion": "添加至少一个 TEST_ASSERT(condition, message) 验证被测接口的行为",
                 })
 
-            # 目标 API 调用检查
+            # 目标 API 调用检查（考虑文件名可能含项目名前缀）
             iface_name = self._extract_interface_from_filename(filename)
-            if iface_name and not re.search(rf'\b{re.escape(iface_name)}\s*\(', content):
-                issues.append({
-                    "type": "target_api_missing",
-                    "severity": "high",
-                    "file": filename,
-                    "detail": f"C 测试未调用目标接口 {iface_name}()",
-                    "suggestion": f"测试应调用 {iface_name}() 并用 TEST_ASSERT 验证其行为",
-                })
+            if iface_name:
+                # 逐步去掉 _ 前缀重试：libuuid_uuid_clear → uuid_clear → clear
+                candidate = iface_name
+                found = False
+                while candidate and len(candidate) >= 4:
+                    if re.search(rf'\b{re.escape(candidate)}\s*\(', content):
+                        found = True
+                        break
+                    idx = candidate.find("_")
+                    if idx == -1:
+                        break
+                    candidate = candidate[idx + 1:]
+                if not found:
+                    issues.append({
+                        "type": "target_api_missing",
+                        "severity": "high",
+                        "file": filename,
+                        "detail": f"C 测试未调用目标接口 {iface_name}()",
+                        "suggestion": f"测试应调用 {iface_name}() 并用 TEST_ASSERT 验证其行为",
+                    })
 
         except Exception as e:
             logger.warning(f"C 基本检查失败 {filename}: {e}")
