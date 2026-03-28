@@ -82,43 +82,20 @@ class ReviewerAgent(BaseAgent):
             all_issues.extend(code_issues)
             logger.info(f"[Reviewer] LLM 审查: {len(code_issues)} 个问题")
 
-        # 去重 + 过滤
+        # 去重；所有 issue 都是必须修复的确定性缺陷，无需分级
         all_issues = self._dedup_issues(all_issues)
+        issues = [ReviewIssue.from_dict(i) for i in all_issues]
+        status = "pass" if not issues else "fail"
 
-        # medium 降级：上一轮已报过的 medium (file+type) 降为 low，避免死循环
-        prev_medium_keys = self._load_prev_medium_keys(test_dir)
-        blocking_issues: list[ReviewIssue] = []
-        info_issues: list[ReviewIssue] = []
-        for raw in all_issues:
-            severity = raw.get("severity", "medium")
-            if severity == "high":
-                blocking_issues.append(ReviewIssue.from_dict(raw))
-            elif severity == "medium":
-                key = (raw.get("file", ""), raw.get("type", ""))
-                if key in prev_medium_keys:
-                    # 连续出现 → 降为 low，不阻断
-                    raw_copy = dict(raw, severity="low")
-                    info_issues.append(ReviewIssue.from_dict(raw_copy))
-                else:
-                    blocking_issues.append(ReviewIssue.from_dict(raw))
-            else:
-                info_issues.append(ReviewIssue.from_dict(raw))
-
-        status = "pass" if len(blocking_issues) == 0 else "fail"
-
-        all_report_issues = blocking_issues + info_issues
         report = ReviewReport(
             status=status,
-            total_issues=len(all_issues),
-            high_medium_issues=len(blocking_issues),
-            issues=all_report_issues,
+            total_issues=len(issues),
+            high_medium_issues=len(issues),
+            issues=issues,
         )
 
-        downgraded = len(info_issues)
         logger.info(
-            f"[Reviewer] 审查完成: {status.upper()} "
-            f"(总问题 {len(all_issues)}, 阻断={len(blocking_issues)}, "
-            f"降级={downgraded})"
+            f"[Reviewer] 审查完成: {status.upper()} (缺陷 {len(issues)})"
         )
 
         # 保存审查报告
@@ -171,29 +148,6 @@ class ReviewerAgent(BaseAgent):
                     })
 
         return {"status": "pass" if not issues else "fail", "issues": issues}
-
-    @staticmethod
-    def _load_prev_medium_keys(test_dir: str) -> set[tuple[str, str]]:
-        """从上一轮 review_report 中提取 medium issue 的 (file, type) 集合。
-
-        orchestrator 在调用 reviewer 前会把 review_report.json rename 为
-        review_report.json.N，所以这里读取最新的备份文件。
-        """
-        import glob
-        backups = sorted(glob.glob(os.path.join(test_dir, "review_report.json.*")))
-        if not backups:
-            return set()
-        latest = backups[-1]
-        try:
-            with open(latest, encoding="utf-8") as f:
-                prev = json.load(f)
-            return {
-                (i.get("file", ""), i.get("type", ""))
-                for i in prev.get("issues", [])
-                if i.get("severity") == "medium"
-            }
-        except Exception:
-            return set()
 
     @staticmethod
     def _extract_interface_from_filename(filename: str) -> str:
