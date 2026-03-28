@@ -84,22 +84,27 @@ class ReviewerAgent(BaseAgent):
 
         # 去重 + 过滤
         all_issues = self._dedup_issues(all_issues)
-        high_medium = [
+        high_issues = [
             ReviewIssue.from_dict(i) for i in all_issues
-            if i.get("severity", "medium") in ("high", "medium")
+            if i.get("severity", "medium") == "high"
         ]
-        status = "pass" if len(high_medium) == 0 else "fail"
+        medium_issues = [
+            ReviewIssue.from_dict(i) for i in all_issues
+            if i.get("severity", "medium") == "medium"
+        ]
+        # 只有 high 阻断 pipeline，medium 记录但不阻断
+        status = "pass" if len(high_issues) == 0 else "fail"
 
         report = ReviewReport(
             status=status,
             total_issues=len(all_issues),
-            high_medium_issues=len(high_medium),
-            issues=high_medium,
+            high_medium_issues=len(high_issues),
+            issues=high_issues + medium_issues,  # 都记录，但只有 high 阻断
         )
 
         logger.info(
             f"[Reviewer] 审查完成: {status.upper()} "
-            f"(总问题 {len(all_issues)}, 需修复 {len(high_medium)})"
+            f"(总问题 {len(all_issues)}, high={len(high_issues)}, medium={len(medium_issues)})"
         )
 
         # 保存审查报告
