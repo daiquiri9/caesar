@@ -469,9 +469,11 @@ class DesignerAgent(BaseAgent):
                     except Exception as e:
                         logger.error(f"[Designer] 生成失败: {iface.get('name')}/{cat}: {e}")
             else:
-                # 无法定位具体缺失，退回全量生成
-                logger.info("[Designer] 无法定位缺失用例，全量重新生成")
-                return self._generate_all(project_name, interface_list, output_dir)
+                # 无法定位具体缺失，跳过（不再 fallback 全量重生成）
+                logger.warning(
+                    "[Designer] 无法定位缺失用例，跳过通用问题修复。"
+                    f"详情: {[i.get('detail','') for i in generic_issues]}"
+                )
 
         return all_written
 
