@@ -205,10 +205,6 @@ class DesignerAgent(BaseAgent):
             if not tc.get("text_content"):
                 tc["text_content"] = text_content
 
-        # 即时审查 + 自修复
-        if test_cases:
-            test_cases = self._inline_review(test_cases)
-
         return self._write_test_files(test_cases, output_dir)
 
     # ── 两阶段内部方法 ──
@@ -297,8 +293,8 @@ class DesignerAgent(BaseAgent):
 
 ## 代码规范
 """
-        # 注入跨轮次知识（已知问题）
-        api_knowledge = query_knowledge(self._knowledge, api=iface_name)
+        # 注入跨轮次知识（已知问题，top-5 避免 prompt 膨胀）
+        api_knowledge = query_knowledge(self._knowledge, api=iface_name)[:5]
         if api_knowledge:
             lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
             user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
@@ -340,59 +336,6 @@ class DesignerAgent(BaseAgent):
             logger.error(f"[Designer] 代码生成异常: {iface_name}/{category}: {e}")
             return None
 
-    def _inline_review(self, test_cases: list[dict]) -> list[dict]:
-        """即时审查：检查生成的代码质量，发现问题立即修复
-
-        在同一次 LLM 调用中完成审查+修复，减少往返次数。
-        """
-        for _i, tc in enumerate(test_cases):
-            code = tc.get("code_content", "")
-            code_type = tc.get("code_type", "sh")
-            if not code:
-                continue
-
-            review_msg = f"""请审查以下{'C' if code_type == 'c' else 'Shell'}测试代码，检查并修复所有问题。
-
-## 检查项
-1. 语法错误（代码是否完整、括号是否闭合、字符串是否正确）
-2. 逻辑错误（断言是否真正验证了测试目标、是否有假通过）
-3. C 代码：必须 #include "../lib/lib_test.h"，不使用第三方框架，不自定义 TEST_ASSERT 等宏
-4. Shell 脚本：变量引号、trap 清理、set -e
-5. 代码完整性（不能有截断、不完整的函数）
-
-## 代码
-```{code_type if code_type == 'c' else 'bash'}
-{code}
-```
-
-如果代码没有问题，返回：
-```json
-{{"status": "ok"}}
-```
-
-如果有问题，返回修复后的完整代码：
-```json
-{{"status": "fixed", "issues": ["问题1", "问题2"], "code_content": "修复后的完整代码"}}
-```
-"""
-            try:
-                review_result = self.llm.chat_json([
-                    {"role": "user", "content": review_msg}
-                ])
-                if review_result.get("status") == "fixed":
-                    fixed_code = review_result.get("code_content", "")
-                    issues = review_result.get("issues", [])
-                    if fixed_code:
-                        tc["code_content"] = fixed_code
-                        logger.info(
-                            f"[Designer] 即时修复 {tc.get('id', '?')}: "
-                            f"{', '.join(issues[:3])}"
-                        )
-            except Exception as e:
-                # 审查失败不影响主流程，保留原始代码
-                logger.warning(f"[Designer] 即时审查跳过: {e}")
-
-        return test_cases
 
     def _fix_test_cases(
         self,

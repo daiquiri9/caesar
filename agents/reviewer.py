@@ -444,7 +444,6 @@ class ReviewerAgent(BaseAgent):
     @staticmethod
     def _dedup_issues(issues: list[dict]) -> list[dict]:
         """按 (file, type) 去重，保留首次出现的 issue"""
-        # 先过滤非 dict
         issues = [i for i in issues if isinstance(i, dict)]
         seen: set[tuple[str, str]] = set()
         deduped: list[dict] = []
@@ -456,40 +455,29 @@ class ReviewerAgent(BaseAgent):
         return deduped
 
     def _check_code_quality(self, test_dir: str) -> dict:
-        """用 LLM 做代码逻辑审查"""
-        # 收集所有代码文件内容
+        """阶段 4: LLM 语义审查（每个文件独立调用，精准上下文）"""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        import threading
+
+        # 收集所有代码文件
         code_files = {}
         for filename in sorted(os.listdir(test_dir)):
             if filename.endswith((".c", ".sh")):
                 filepath = os.path.join(test_dir, filename)
                 try:
                     with open(filepath, encoding="utf-8") as f:
-                        content = f.read()
-                    code_files[filename] = content
+                        code_files[filename] = f.read()
                 except Exception as e:
                     logger.warning(f"读取测试文件失败 {filename}: {e}")
 
         if not code_files:
             return {"status": "pass", "issues": []}
 
-        # 分批发给 LLM（每次最多 3 个文件，避免输出截断）
-        all_issues = []
-        file_items = list(code_files.items())
-        batch_size = 3
+        all_issues: list[dict] = []
+        lock = threading.Lock()
 
-        for i in range(0, len(file_items), batch_size):
-            batch = dict(file_items[i : i + batch_size])
-            batch_num = i // batch_size + 1
-            total_batches = (len(file_items) + batch_size - 1) // batch_size
-            batch_names = ", ".join(batch.keys())
-            logger.info(
-                f"[Reviewer] LLM 审查 [{batch_num}/{total_batches}]: {batch_names}"
-            )
-            files_text = "\n\n".join(
-                f"### {name}\n```{'c' if name.endswith('.c') else 'bash'}\n{content}\n```"
-                for name, content in batch.items()
-            )
-
+        def review_one(name: str, content: str) -> None:
+            lang = "c" if name.endswith(".c") else "bash"
             user_message = f"""请审查以下测试代码的**语义逻辑**。
 
 注意：以下问题已由静态检查覆盖，**不要重复报告**：
@@ -505,25 +493,42 @@ class ReviewerAgent(BaseAgent):
 3. 资源管理（malloc/free 配对、文件关闭）
 4. fork 隔离是否正确（子进程测试 + 父进程验证）
 
-{files_text}
+### {name}
+```{lang}
+{content}
+```
 
 请按照要求的 JSON 格式返回审查结果。
 """
-            messages = [
-                {"role": "system", "content": self._code_prompt},
-                {"role": "user", "content": user_message},
-            ]
-
             try:
-                result = self.llm.chat_json(messages)
-                # 防御纵深: 只接受 dict 元素，过滤嵌套 list/str 等畸形数据
+                result = self.llm.chat_json([
+                    {"role": "system", "content": self._code_prompt},
+                    {"role": "user", "content": user_message},
+                ])
+                issues = []
                 if isinstance(result, list):
-                    all_issues.extend(i for i in result if isinstance(i, dict))
+                    issues = [i for i in result if isinstance(i, dict)]
                 elif isinstance(result, dict):
-                    items = result.get("issues", [])
-                    all_issues.extend(i for i in items if isinstance(i, dict))
+                    issues = [i for i in result.get("issues", []) if isinstance(i, dict)]
+                if issues:
+                    with lock:
+                        all_issues.extend(issues)
             except Exception as e:
-                logger.warning(f"[Reviewer] 代码审查批次失败: {e}")
+                logger.warning(f"[Reviewer] LLM 审查 {name} 失败: {e}")
+
+        # 并发审查，每个文件独立 LLM 调用
+        logger.info(f"[Reviewer] LLM 审查 {len(code_files)} 个文件（每文件独立调用）")
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            futures = {
+                executor.submit(review_one, name, content): name
+                for name, content in code_files.items()
+            }
+            for future in as_completed(futures):
+                name = futures[future]
+                try:
+                    future.result()
+                except Exception as e:
+                    logger.warning(f"[Reviewer] {name} 审查异常: {e}")
 
         return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 
