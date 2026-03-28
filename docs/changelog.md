@@ -247,20 +247,111 @@
 
 ---
 
+## 2026-03-28 Pipeline 稳定化 — 数据管道修复
+
+**背景**：Pipeline 跑到 20 轮上限无法收敛，根因是 Reviewer→Designer 数据管道断裂 + 全量重生成 fallback + LLM 文件名污染。
+
+### 数据管道断裂修复 (`1247788` → `35cfe98`)
+
+- `models.py`：`ReviewIssue` 增加 `interface` + `suggestion` 字段，防止 `from_dict` 静默丢弃
+- `models.py`：新增 `_warn_dropped_fields()` 工具函数，检测 LLM 返回的未知字段并 WARNING
+- **新增** `tests/test_models.py`：4 个契约测试（round-trip、字段完整性、未知字段告警）
+- `designer.py`：删除全量重生成 fallback，无 interface 的 issue 跳过并 WARNING
+
+### LLM 文件名污染 (`3e3614d` → `35fd45a`)
+
+- `designer.py`：`_write_test_files` 忽略 LLM 返回的 `id`，从 `interface + category` 推导规范文件名
+- `designer.py`：补 `test_file_prefix` 缺失 import
+
+### Reviewer 误报修复 (`eb41a51`)
+
+- `reviewer.py`：`target_api_missing` 检查增加渐进式前缀剥离（`libuuid_uuid_clear` → `uuid_clear` → `clear`）
+
+---
+
+## 2026-03-28 Reviewer 重构 — 精准上下文 + Auto-Fix
+
+**背景**：Reviewer LLM 审查把所有代码拼成一个巨大 prompt，上下文噪声大。Auto-Fix 逻辑散落在 reviewer 中。
+
+### 精准上下文 (`f8093de` → `8368f85`)
+
+- `designer.py`：删除 `_inline_review`（Designer 自检），审查职责统一归 Reviewer
+- `reviewer.py`：LLM 审查改为每个文件独立调用（3 并发），精准上下文
+- `reviewer.py`：阶段 1-3 有 issue 时跳过 LLM 审查（省 token，先修确定性问题）
+
+### Auto-Fix 提取 (`ae26259` → `cd5e5c5`)
+
+- **新增** `auto_fixer.py`：从 reviewer 提取确定性修复逻辑为独立模块
+- `auto_fixer.py`：新增 POSIX 头文件补全 + clang -fixit 重试
+- `orchestrator.py`：Auto-Fix 在 Designer 之后、Reviewer 之前执行
+
+---
+
+## 2026-03-28 Severity 消除 — 只有"缺陷"和"没缺陷"
+
+**背景**：LLM 语义审查的 medium 级建议（"可能会 crash"、"在某些平台上…"）每轮换角度报，Designer 修不完，导致 20 轮死循环。
+
+### 消灭推测性意见 (`3513d50` → `7010df3`)
+
+- `prompts/reviewer_code.md`：重写，明确禁止"可能/某些平台/好的 API 应该"等推测性措辞
+- `reviewer.py`：删除 severity 分级过滤（`high_issues`/`medium_issues`/降级机制），所有 issue 一视同仁
+- `models.py`：`ReviewIssue` 删除 `severity` 字段
+- `agents/runner.py` / `orchestrator.py`：同步删除 severity 引用
+- `tests/test_models.py`：契约测试同步更新
+
+### 清理 (`9476c75` → `15831c6`)
+
+- **删除** `prompts/reviewer_text.md`：覆盖性检查已被确定性代码取代，LLM 文本审查无消费者
+- 清理 `tmp/reviewer-refactor` 工作树
+
+---
+
+## 2026-03-28 测试点格式标准化
+
+**背景**：LLM 生成的 .c 文件有 4 种不同的测试函数风格，且部分文件将测试逻辑内联在 main() 中，导致自动化计数失败。
+
+### @test_point 注解 (`3168154` → `5206c4c`)
+
+- `prompts/designer_code.md`：强制 `/* @test_point N: description */` 注解格式，正例+反例
+- `reviewer.py`：`_count_code_test_calls()` 只匹配 `@test_point` 注解（无 fallback）
+
+### .md↔.c 一致性检查 (`7200983`)
+
+- `reviewer.py`：新增 `_count_md_test_points()` + `_count_code_test_calls()`
+- 覆盖性检查新增 `design_code_mismatch`：.md 测试点数 > .c 测试点数时报错
+
+### 代码结构约束 (`3b4d11b`)
+
+- `prompts/designer_code.md`：测试点上限 5→10，行数上限 150→300
+- `prompts/designer_code.md`：禁止内联 main() 写法（正例+反例）
+- `reviewer.py`：新增 `structure_violation` 反模式（无 @test_point 但 main 里有 TEST_ASSERT）
+
+---
+
+## 2026-03-28 文档
+
+### Pipeline 流程文档 (`4d0e444`)
+
+- **新增** `docs/pipeline.md`：完整 Design→Review→Run 循环分支图、数据契约、确定性 vs LLM 检查矩阵
+
+---
+
 ## 设计决策备忘
 
 1. **sec 类别已完全删除**：只保留 fun（功能）和 abn（异常）两类测试
 2. **共享库强制**：C 用 `../lib/lib_test.h`，Shell 用 `../lib/lib_test.sh`，禁止自定义宏/函数
 3. **Designer 并发**：`config.yaml` 的 `concurrency` 控制，默认 2（匹配 API 限制）
 4. **Reviewer 四阶段**：覆盖性（Python）→ 语法（bash -n + ShellCheck + 反模式）→ 知识库（确定性匹配）→ 语义（LLM）
-5. **防截断策略**：每文件 ≤ 5 测试点 ≤ 150 行，先写 main()
-6. **`_inline_review` 保留**：Designer 生成后立即自检，减少 Reviewer 退回次数
+5. **防截断策略**：每文件 ≤ 10 测试点 ≤ 300 行，独立函数 + @test_point 注解
+6. **~~`_inline_review` 保留~~**（已删除）：审查职责统一归 Reviewer，Designer 不再自检
 7. **LLM 多端点瀑布降级**：`llm.endpoints[]` 有序列表，连续 3 次超时自动切换，300s 后回探主端点
 8. **Harness Engineering**：精准上下文 > 全量上下文；确定性检查优先于 LLM 检查
 9. **Skill 化**：新增测试类型只改 2 处（`skills/` 目录 + `constants.py`），0 代码改动
 10. **Lint 工具**：ruff 强制（requirements.txt），ShellCheck 可选（未安装自动跳过）
 11. **两阶段生成**：Designer 先 `_generate_text()`（设计方案）再 `_generate_code()`（可执行代码），思考与编码分离
 12. **知识闭环**：失败 → `extract_knowledge` → `knowledge.json` → 下轮 Designer prompt 注入，0 人工干预
-13. **数据管道契约**：公共清洗/过滤函数必须兼容所有 caller schema，回归测试兜底
+13. **数据管道契约**：`_warn_dropped_fields()` 检测未知字段 + `tests/test_models.py` 契约测试兜底
 14. **Docker 批量执行**：N 测试 = 1 次 `docker run`，subshell + timeout 隔离
-
+15. **无 severity 分级**：LLM 审查只接受确定性缺陷，报了就修，没报就过，无 high/medium/low
+16. **@test_point 注解**：C 测试函数上方必须有 `/* @test_point N: desc */`，Reviewer 据此计数
+17. **禁止内联 main()**：每个测试点拆成独立 `static void` 函数，main() 只负责调用
