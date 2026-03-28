@@ -69,11 +69,18 @@ class ReviewerAgent(BaseAgent):
         logger.info(f"[Reviewer] 知识库匹配: {len(knowledge_issues)} 个问题")
 
         # 阶段 4: LLM 语义审查（只聚焦确定性检查无法覆盖的逻辑问题）
-        logger.info("[Reviewer] 阶段 4: LLM 语义审查")
-        code_result = self._check_code_quality(test_dir)
-        code_issues = code_result.get("issues", [])
-        all_issues.extend(code_issues)
-        logger.info(f"[Reviewer] LLM 审查: {len(code_issues)} 个问题")
+        has_high = any(i.get("severity") == "high" for i in all_issues)
+        if has_high:
+            logger.info(
+                "[Reviewer] 阶段 4: 跳过 LLM 审查"
+                f"（阶段 1-3 已有 {len(all_issues)} 个问题含 high，先修再审）"
+            )
+        else:
+            logger.info("[Reviewer] 阶段 4: LLM 语义审查")
+            code_result = self._check_code_quality(test_dir)
+            code_issues = code_result.get("issues", [])
+            all_issues.extend(code_issues)
+            logger.info(f"[Reviewer] LLM 审查: {len(code_issues)} 个问题")
 
         # 去重 + 过滤
         all_issues = self._dedup_issues(all_issues)
