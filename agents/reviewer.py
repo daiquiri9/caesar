@@ -532,27 +532,29 @@ class ReviewerAgent(BaseAgent):
 
         def review_one(name: str, content: str) -> None:
             lang = "c" if name.endswith(".c") else "bash"
-            user_message = f"""请审查以下测试代码的**语义逻辑**。
+            user_message = f"""审查以下测试代码，**只报告 100% 确定的缺陷**。
 
-注意：以下问题已由静态检查覆盖，**不要重复报告**：
-- 语法错误（括号、分号等）
-- 反模式（longjmp、TEST_ASSERT_EQ、恒真断言）
-- 框架误用（缺少 lib_test.h、自定义宏）
-- 断言缺失（无 TEST_ASSERT）
-- 目标 API 未调用
+已由静态检查覆盖，**禁止重复报告**：
+- 语法错误、反模式、框架误用、断言缺失、目标 API 未调用
 
-只聚焦：
-1. 断言逻辑是否正确验证了期望行为
-2. 边界条件是否覆盖（NULL、空、零、最大值）
-3. 资源管理（malloc/free 配对、文件关闭）
-4. fork 隔离是否正确（子进程测试 + 父进程验证）
+只报告你能**证明一定会失败**的问题：
+1. 断言逻辑反转（测错误场景却 assert 成功）
+2. 必然崩溃（malloc 返回 NULL 后立即解引用，无任何 check）
+3. 资源泄漏导致测试无法清理（fd 未关闭阻塞后续测试）
+4. fork 子进程未 _exit() 导致执行父进程代码
+
+**禁止报告**：
+- "可能会"、"在某些平台上"、"一个好的 API 应该" — 这些是猜测，不是缺陷
+- 缺少边界覆盖 — 那是覆盖率问题，不是代码缺陷
+- 风格建议
+
+severity 只允许 "high"。如果你不确定，就不要报告。
+没有问题时返回 {{"issues": []}}
 
 ### {name}
 ```{lang}
 {content}
 ```
-
-请按照要求的 JSON 格式返回审查结果。
 """
             try:
                 result = self.llm.chat_json([
