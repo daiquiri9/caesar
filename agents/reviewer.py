@@ -180,24 +180,12 @@ class ReviewerAgent(BaseAgent):
 
     @staticmethod
     def _count_code_test_calls(code_path: str) -> int:
-        """计算 .c/.sh 中的测试点数量
-
-        优先匹配 @test_point 注解（规范格式），
-        若无则 fallback 到 main() 里的 test_xxx() 调用计数。
-        """
+        """计算 .c/.sh 中 @test_point 注解的数量"""
         try:
             with open(code_path, encoding="utf-8") as f:
                 content = f.read()
             import re
-            # 优先：@test_point 注解
-            tp_count = len(re.findall(r'@test_point\s+\d+', content))
-            if tp_count > 0:
-                return tp_count
-            # fallback：test_xxx() 函数调用（兼容旧格式）
-            if code_path.endswith(".c"):
-                return len(re.findall(r'^\s+test_[a-z_]+\(\);', content, re.MULTILINE))
-            else:
-                return len(re.findall(r'^test_[a-z_]+$', content, re.MULTILINE))
+            return len(re.findall(r'@test_point\s+\d+', content))
         except Exception:
             return 0
 
