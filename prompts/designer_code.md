@@ -59,6 +59,19 @@ You MUST return a valid JSON with this structure:
 
 ### 1. Prevent code truncation (most important!)
 - **Limit each test file to at most 5 test points (functions)** — do not write long test files
+- **Each test function MUST have a `/* @test_point N: description */` comment** directly above it:
+```c
+/* @test_point 1: NULL input causes crash */
+static void test_null_input(void) {
+    ...
+}
+
+/* @test_point 2: empty string returns error */
+static void test_empty_string(void) {
+    ...
+}
+```
+- The `@test_point` annotation is mandatory — it enables automated design↔code consistency checking
 - **Always write `main()` function FIRST**, then fill in test functions — never leave main() to the end
 - Keep each test function short (< 30 lines)
 - Avoid long string literals in TEST_ASSERT messages — keep messages under 60 characters
