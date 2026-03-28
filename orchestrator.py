@@ -16,6 +16,7 @@ from agents.analyzer import AnalyzerAgent
 from agents.designer import DesignerAgent
 from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
+from auto_fixer import auto_fix_test_dir
 from constants import (
     PHASE_COMPLETED,
     PHASE_DESIGNER_ERROR,
@@ -206,6 +207,11 @@ class Orchestrator:
                         if existing["filename"] == tf["filename"]:
                             all_test_files[i] = tf
                             break
+
+            # --- Auto-Fix（确定性修复，0 token）---
+            fixed_count = auto_fix_test_dir(self.output_dir)
+            if fixed_count > 0:
+                logger.info(f"Auto-Fix: 自动修复 {fixed_count} 个文件")
 
             # --- Reviewer ---
             if skip_reviewer:
