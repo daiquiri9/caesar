@@ -239,6 +239,13 @@ class DockerManager:
             parts.append(f"echo '{self._MARKER_START} {filename}'")
 
             if file_type == "c":
+                # clang-tidy 自动修复（仅安全检查项，不改逻辑）
+                tidy_checks = "-*,bugprone-*,misc-*,readability-implicit-bool-conversion"
+                parts.append(
+                    f"clang-tidy --fix --fix-errors --quiet "
+                    f"--checks='{tidy_checks}' "
+                    f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
+                )
                 # 编译 + 执行，用 subshell 隔离
                 parts.append(
                     f"(clang -o {basename} {filename} {src_str} "
