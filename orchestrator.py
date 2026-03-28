@@ -189,7 +189,7 @@ class Orchestrator:
                 except Exception as e:
                     logger.error(f"Designer 异常: {e}")
                     logger.info("将在下一轮重试...")
-                    feedback = [{"type": PHASE_DESIGNER_ERROR, "detail": str(e), "severity": "high"}]
+                    feedback = [{"type": PHASE_DESIGNER_ERROR, "detail": str(e)}]
                     self._save_checkpoint(
                         PHASE_DESIGNER_ERROR, interfaces, round_num, all_test_files,
                         feedback=feedback,
@@ -264,7 +264,7 @@ class Orchestrator:
                 logger.error("这是基础设施错误（如镜像构建失败），不是用例问题，终止流程")
                 self._save_checkpoint(
                     PHASE_RUNNER_ERROR, interfaces, round_num, all_test_files,
-                    feedback=[{"type": "infra_error", "detail": str(e), "severity": "critical"}],
+                    feedback=[{"type": "infra_error", "detail": str(e)}],
                 )
                 raise  # 终止流程，不交回 Designer
 

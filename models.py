@@ -97,10 +97,9 @@ class TestFileInfo:
 # ============================================================
 @dataclass
 class ReviewIssue:
-    """单个审查问题"""
-    type: str                          # "missing_coverage" | "syntax" | "logic" | ...
+    """单个审查问题（所有 issue 均为必须修复的确定性缺陷）"""
+    type: str                          # "coverage_gap" | "syntax" | "logic_error" | ...
     detail: str = ""
-    severity: str = "medium"           # "high" | "medium" | "low"
     file: str = ""
     interface: str = ""                # 涉及的接口名（覆盖性问题时必填）
     suggestion: str = ""               # 修复建议
@@ -111,7 +110,6 @@ class ReviewIssue:
         return cls(
             type=d.get("type", "unknown"),
             detail=d.get("detail", ""),
-            severity=d.get("severity", "medium"),
             file=d.get("file", ""),
             interface=d.get("interface", ""),
             suggestion=d.get("suggestion", ""),

@@ -130,7 +130,6 @@ class RunnerAgent(BaseAgent):
                 "exit_code": f.get("exit_code", -1),
                 "error": (f.get("stderr", "") or f.get("stdout", ""))[:1000],
                 "type": "compile_error" if f.get("phase") == "compile" else "runtime_error",
-                "severity": "high",
                 "detail": self._summarize_error(f),
                 "suggestion": "请修复代码中的错误",
             })

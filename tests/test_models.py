@@ -23,7 +23,7 @@ from models import (
 
 def test_warn_dropped_fields(caplog):
     """未知字段应触发 WARNING 日志"""
-    d = {"type": "test", "detail": "x", "severity": "high", "UNKNOWN_FIELD": "oops"}
+    d = {"type": "test", "detail": "x", "UNKNOWN_FIELD": "oops"}
     with caplog.at_level(logging.WARNING):
         _warn_dropped_fields(ReviewIssue, d)
     assert "UNKNOWN_FIELD" in caplog.text
@@ -32,7 +32,7 @@ def test_warn_dropped_fields(caplog):
 
 def test_no_warn_for_known_fields(caplog):
     """所有字段都已知时不应有 WARNING"""
-    d = {"type": "test", "detail": "x", "severity": "high", "file": "a.c",
+    d = {"type": "test", "detail": "x", "file": "a.c",
          "interface": "foo", "suggestion": "bar"}
     with caplog.at_level(logging.WARNING):
         _warn_dropped_fields(ReviewIssue, d)
@@ -44,7 +44,6 @@ def test_review_issue_roundtrip():
     d = {
         "type": "coverage_gap",
         "detail": "接口 X 缺少 abn 测试",
-        "severity": "high",
         "file": "",
         "interface": "uuid_clear",
         "suggestion": "生成 abn 测试",

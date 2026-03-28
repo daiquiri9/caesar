@@ -68,11 +68,11 @@ class ReviewerAgent(BaseAgent):
         logger.info(f"[Reviewer] 知识库匹配: {len(knowledge_issues)} 个问题")
 
         # 阶段 4: LLM 语义审查（只聚焦确定性检查无法覆盖的逻辑问题）
-        has_high = any(i.get("severity") == "high" for i in all_issues)
-        if has_high:
+        has_issues = len(all_issues) > 0
+        if has_issues:
             logger.info(
                 "[Reviewer] 阶段 4: 跳过 LLM 审查"
-                f"（阶段 1-3 已有 {len(all_issues)} 个问题含 high，先修再审）"
+                f"（阶段 1-3 已有 {len(all_issues)} 个问题先修再审）"
             )
         else:
             logger.info("[Reviewer] 阶段 4: LLM 语义审查")
@@ -124,7 +124,6 @@ class ReviewerAgent(BaseAgent):
                 if not has_code:
                     issues.append({
                         "type": "coverage_gap",
-                        "severity": "high",
                         "interface": iface_name,
                         "detail": f"接口 {iface_name} 缺少 {cat} 类型测试用例",
                         "suggestion": f"为 {iface_name} 生成 {cat} 类型的测试用例",
@@ -140,7 +139,6 @@ class ReviewerAgent(BaseAgent):
                 if not has_code:
                     issues.append({
                         "type": "missing_pair",
-                        "severity": "high",
                         "file": f,
                         "detail": f"{f} 没有对应的 .c 或 .sh 文件",
                         "suggestion": "生成对应的自动化测试代码",
@@ -205,7 +203,6 @@ class ReviewerAgent(BaseAgent):
             if sh_lib not in content and ("assert_eq" in content or "test_end" in content):
                 issues.append({
                     "type": "missing_shared_lib",
-                    "severity": "high",
                     "file": filename,
                     "detail": "未使用共享测试库，自行定义了测试函数",
                     "suggestion": '删除自定义的测试函数，改为 source "$(dirname "$0")/../lib/lib_test.sh"',
@@ -216,7 +213,6 @@ class ReviewerAgent(BaseAgent):
             if assert_count == 0:
                 issues.append({
                     "type": "no_assertion",
-                    "severity": "high",
                     "file": filename,
                     "detail": "Shell 测试脚本没有任何断言（assert_eq/assert_ok/assert_fail/assert_contains）",
                     "suggestion": "添加至少一个断言来验证被测接口的行为",
@@ -227,7 +223,6 @@ class ReviewerAgent(BaseAgent):
             if iface_name and iface_name not in content:
                 issues.append({
                     "type": "target_api_missing",
-                    "severity": "high",
                     "file": filename,
                     "detail": f"Shell 测试未调用目标接口 '{iface_name}'",
                     "suggestion": f"测试应调用 {iface_name} 并验证其行为",
@@ -243,7 +238,6 @@ class ReviewerAgent(BaseAgent):
             if result.returncode != 0:
                 issues.append({
                     "type": "syntax_error",
-                    "severity": "high",
                     "file": filename,
                     "detail": f"Shell 语法错误: {result.stderr.strip()}",
                     "suggestion": "修复 shell 脚本的语法错误",
@@ -285,13 +279,11 @@ class ReviewerAgent(BaseAgent):
             findings = json.loads(result.stdout)
             for finding in findings:
                 level = finding.get("level", "warning")
-                severity = "high"  # shellcheck 产出均为确定性问题
                 msg = finding.get("message", "")
                 line = finding.get("line", 0)
                 code = finding.get("code", 0)
                 issues.append({
                     "type": "shellcheck",
-                    "severity": severity,
                     "file": filename,
                     "detail": f"SC{code} (L{line}): {msg}",
                     "suggestion": f"参考 https://www.shellcheck.net/wiki/SC{code}",
@@ -312,7 +304,6 @@ class ReviewerAgent(BaseAgent):
             if "main" not in content and "int main" not in content:
                 issues.append({
                     "type": "missing_main",
-                    "severity": "high",
                     "file": filename,
                     "detail": "C 文件缺少 main() 函数",
                     "suggestion": "添加 int main() 函数",
@@ -326,7 +317,6 @@ class ReviewerAgent(BaseAgent):
             if assert_count == 0:
                 issues.append({
                     "type": "no_assertion",
-                    "severity": "high",
                     "file": filename,
                     "detail": "C 测试没有任何 TEST_ASSERT 断言",
                     "suggestion": "添加至少一个 TEST_ASSERT(condition, message) 验证被测接口的行为",
@@ -349,7 +339,6 @@ class ReviewerAgent(BaseAgent):
                 if not found:
                     issues.append({
                         "type": "target_api_missing",
-                        "severity": "high",
                         "file": filename,
                         "detail": f"C 测试未调用目标接口 {iface_name}()",
                         "suggestion": f"测试应调用 {iface_name}() 并用 TEST_ASSERT 验证其行为",
@@ -369,7 +358,6 @@ class ReviewerAgent(BaseAgent):
         if re.search(r'void\s+\w*handler\w*.*\{[^}]*longjmp', content, re.DOTALL):
             issues.append({
                 "type": "safety_issue",
-                "severity": "high",
                 "file": filename,
                 "detail": "在信号处理函数中使用 longjmp 是未定义行为",
                 "suggestion": "改用 fork() 隔离 crash 测试",
@@ -379,7 +367,6 @@ class ReviewerAgent(BaseAgent):
         if re.search(r'TEST_ASSERT\s*\(\s*\(.*<.*\)\s*\|\|\s*\(.*==.*\)\s*\|\|\s*\(.*>.*\)', content):
             issues.append({
                 "type": "logic_error",
-                "severity": "high",
                 "file": filename,
                 "detail": "恒真断言 (x<0)||(x==0)||(x>0) 无实际检测效果",
                 "suggestion": "断言应检查具体的期望值，如 TEST_ASSERT(x == 0)",
@@ -389,7 +376,6 @@ class ReviewerAgent(BaseAgent):
         if re.search(r'compare.*==\s*-?1\b', content):
             issues.append({
                 "type": "logic_error",
-                "severity": "high",
                 "file": filename,
                 "detail": "比较函数返回值不保证是 ±1（memcmp 可返回任意正/负值）",
                 "suggestion": "改为检查符号: > 0 或 < 0",
@@ -440,7 +426,6 @@ class ReviewerAgent(BaseAgent):
                 if hit:
                     issues.append({
                         "type": f"knowledge_{pattern}",
-                        "severity": "high",
                         "file": filename,
                         "detail": f"[知识库] {lesson}",
                         "suggestion": lesson,
@@ -501,8 +486,7 @@ class ReviewerAgent(BaseAgent):
 - 缺少边界覆盖 — 那是覆盖率问题，不是代码缺陷
 - 风格建议
 
-severity 只允许 "high"。如果你不确定，就不要报告。
-没有问题时返回 {{"issues": []}}
+如果你不确定，就不要报告。没有问题时返回 {{"issues": []}}
 
 ### {name}
 ```{lang}
