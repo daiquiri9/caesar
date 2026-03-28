@@ -39,6 +39,7 @@ description: 代码检视 - 从 Harness Engineering、设计模式和工程质�
 - [ ] Agent 间传递的数据是否使用了类型化结构（dataclass/TypedDict）？
 - [ ] 是否存在大量 `dict.get()` 链（暗示缺少类型定义）？
 - [ ] 序列化/反序列化是否有统一入口？
+- [ ] 公共数据处理函数的调用方 schema 是否一致？（详见 `docs/bug_patterns.md` BP-002）
 
 #### 2b. 单一职责
 - [ ] 是否有超过 80 行的函数？如有，能否拆分？
@@ -70,36 +71,28 @@ description: 代码检视 - 从 Harness Engineering、设计模式和工程质�
 - [ ] import 是否都在文件顶部？
 - [ ] magic number 是否有常量定义？
 
-#### 2h. 数据管道契约一致性
-> 背景：公共数据处理函数（清洗/序列化）可能对不同调用方的 schema 做了隐式假设，导致合法数据被静默丢弃。此类 bug 单文件检视无法发现。
-
-- [ ] **公共数据处理函数**（清洗/序列化/校验）是否列出了所有调用方？各调用方传入的数据 schema 是否一致？
-- [ ] 如果同一函数被不同 schema 的调用方使用，是否有分支处理或类型判断？
-- [ ] **LLM prompt 定义的返回格式** 与 **消费该返回值的代码** 之间是否存在隐式假设冲突？
-- [ ] 查找方法：对每个做类型过滤的公共函数（如 `isinstance(x, dict)`），grep 所有调用方，确认无一被误杀
-
-#### 2i. LLM 输出信任边界
+#### 2h. LLM 输出信任边界
 > 背景：Designer 信任 LLM 返回的 `id` 字段作为文件名，LLM 修复时自行添加项目名前缀导致命名不一致；LLM 生成代码格式随机（4 种测试函数风格），导致自动化计数失败。
 
 - [ ] LLM 返回的**标识符/文件名/路径**是否被直接使用？应由代码重新推导，忽略 LLM 值
 - [ ] LLM 输出的**结构格式**（代码风格、注释格式）是否有确定性验证？prompt 约束不够时是否有 Reviewer 检测兜底？
 - [ ] 是否存在"LLM 说什么就信什么"的地方？（如直接用 LLM 返回的 severity/status 做控制流判断）
 
-#### 2j. Fallback 安全性
+#### 2i. Fallback 安全性
 > 背景：Designer 修复模式中，无法定位 interface 时 fallback 为全量重生成 42 个任务，浪费大量 token 且无法收敛。
 
 - [ ] 所有 fallback/兜底逻辑的**影响范围**是否可控？（重试单个 vs 重试全部）
 - [ ] fallback 触发时是否有 WARNING 日志？是否有触发次数上限？
 - [ ] 是否存在"什么都没做但也没报错"的静默 fallback？
 
-#### 2k. 收敛性保证
+#### 2j. 收敛性保证
 > 背景：LLM 语义审查返回推测性 medium 建议，Designer 改了又被挑新毛病，20 轮死循环。
 
 - [ ] 迭代循环是否有**收敛保证**？（每轮的问题数是否单调递减，或至少有上界？）
 - [ ] LLM 审查产出的"意见"是否可能导致无限修复循环？prompt 是否禁止了推测性意见？
 - [ ] 是否存在"A 修了 B 又坏了"的耦合修复？
 
-#### 2l. 跨文件类型一致性
+#### 2k. 跨文件类型一致性
 > 背景：删除 severity 时只 grep 了 `*.py`，遗漏了 `*.md` 中的残留引用。
 
 - [ ] 全局概念变更（字段删除/重命名/常量修改）是否搜索了**所有文件类型**？（`.py` + `.md` + `.yaml` + `.json` + `.sh`）
@@ -121,7 +114,7 @@ find <project_path> -name "*.py" -not -path "*/.venv/*" -not -path "*/workspace/
 cd <project_path> && .venv/bin/ruff check . --exclude=workspace --exclude=tmp --exclude=.venv --statistics
 ```
 
-3. 逐文件阅读，按上述 15 个子维度逐项检查
+3. 逐文件阅读，按上述 14 个子维度逐项检查
 
 4. 输出检视报告，包含：
    - 发现问题列表（按 Harness / Design 分类，标注严重性）
