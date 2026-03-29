@@ -200,8 +200,13 @@ class LLMClient:
                 return content, was_truncated
 
             except requests.exceptions.RequestException as e:
-                is_timeout = "timed out" in str(e).lower() or "timeout" in str(e).lower()
-                if is_timeout:
+                err_str = str(e).lower()
+                # 超时、代理不可达、SSL 断连都视为端点级故障 → 触发降级计数
+                is_endpoint_failure = any(kw in err_str for kw in (
+                    "timed out", "timeout", "proxyerror", "proxy",
+                    "ssleof", "ssl:", "remotedisconnected",
+                ))
+                if is_endpoint_failure:
                     self._record_timeout()
 
                 logger.warning(f"LLM 请求失败 (尝试 {attempt}/{self.max_retries}, "
