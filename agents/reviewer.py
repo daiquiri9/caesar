@@ -10,6 +10,8 @@ import logging
 import os
 import re
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
 from constants import (
@@ -514,8 +516,6 @@ class ReviewerAgent(BaseAgent):
 
     def _check_code_quality(self, test_dir: str) -> dict:
         """阶段 4: LLM 语义审查（同接口 fun+abn 配对调用，减少 LLM 调用次数）"""
-        import threading
-        from concurrent.futures import ThreadPoolExecutor, as_completed
 
         # 收集所有代码文件
         code_files: dict[str, str] = {}
