@@ -336,7 +336,61 @@
 
 ---
 
+## 2026-03-29 Review 工具链
+
+**背景**：review 检视项从 11 项增长到 14 项后需要结构化管理，同时引入 bug 模式库实现经验沉淀。
+
+### /review 检视维度扩展 (`d7ded6d` → `da850c3`)
+
+- `.agents/workflows/review.md`：新增 2h(LLM 输出信任边界)、2i(Fallback 安全性)、2j(收敛性保证)、2k(跨文件类型一致性)
+- 合并 2h(数据管道契约) → 2a(数据契约)，重编号为稳定的 14 项，不再膨胀
+
+### /learn Workflow + Bug Patterns (`9beffb0`)
+
+- **新增** `.agents/workflows/learn.md`：从 git fix commit 提取 bug 模式
+- **新增** `docs/bug_patterns.md`：6 个初始模式（BP-001 ~ BP-006）
+- 分层设计：`/review` = 通用原则（≤20 项），`bug_patterns.md` = 具体案例
+
+### 14 维度全量检视修复 (`963da84`)
+
+- `reviewer.py`：删除函数内重复 `import re`、未使用变量
+- `models.py`：删除 `ReviewReport.high_medium_issues`（severity 残留）
+- `docs/harness_engineering.md`：删除 `_inline_review()` 过期引用
+- `tests/`：同步修复注释引用和 ruff lint
+
+---
+
+## 2026-03-29 Pipeline 收敛 — 空壳 Issue 修复 + 效率优化
+
+**背景**：Pipeline 跑 20 轮不收敛。根因：LLM（glm-5）返回嵌套 JSON `{issues: [{issues: [...]}]}`，`ReviewIssue.from_dict` 解析后 type/detail/file 全为空默认值，Designer 无法定位修复 → 死循环。同时 42 个测试 × 20 轮 × 每文件 1 次 LLM 审查 = ~800 次 LLM 调用，效率低。
+
+### 空壳 Issue 过滤 (`9bf39e4`)
+
+- `reviewer.py`：`_dedup_issues` 过滤 detail+file 都为空的空壳 issue
+- `reviewer.py`：`_check_code_quality` 过滤无 file 且无 detail 的 LLM 返回
+- `reviewer.py`：自动补全 file 字段（LLM 遗漏时用当前审查文件名填充）
+
+### 依赖推断修复 (`830352d`)
+
+- `runner.py`：`_analyze_dependencies` 改为读取文件内容检查 `#include`，替代错误的文件名匹配
+- 影响：pthread/pam/openssl 等系统包此前从未被自动安装到容器
+
+### 效率优化 (`f897176`)
+
+- `prompts/reviewer_code.md`：正例+反例约束防止 LLM 返回嵌套 issues
+- `reviewer.py`：修复轮跳过 LLM 语义审查（`is_first_round` 参数），仅依赖确定性检查
+- `reviewer.py`：LLM 审查改为按接口配对（fun+abn 一起审查），42 次→21 次
+- `orchestrator.py`：透传 `is_first_round=(round_num == 1)`
+- 预估效果：~5h → ~40min
+
+### 代码卫生 (`6e93160`)
+
+- `reviewer.py`：`import threading` / `from concurrent.futures` 移至文件顶部
+
+---
+
 ## 设计决策备忘
+
 
 1. **sec 类别已完全删除**：只保留 fun（功能）和 abn（异常）两类测试
 2. **共享库强制**：C 用 `../lib/lib_test.h`，Shell 用 `../lib/lib_test.sh`，禁止自定义宏/函数
@@ -355,3 +409,6 @@
 15. **无 severity 分级**：LLM 审查只接受确定性缺陷，报了就修，没报就过，无 high/medium/low
 16. **@test_point 注解**：C 测试函数上方必须有 `/* @test_point N: desc */`，Reviewer 据此计数
 17. **禁止内联 main()**：每个测试点拆成独立 `static void` 函数，main() 只负责调用
+18. **LLM 输出防御性解析**：`from_dict` 后过滤 detail+file 都为空的空壳 issue；prompt 用正例+反例约束输出格式
+19. **修复轮跳过 LLM 审查**：只有第 1 轮全量生成后执行 LLM 语义审查，修复轮仅依赖确定性检查（数据支撑: 20 轮日志 LLM 在修复轮找到的真问题为 0）
+20. **按接口配对审查**：同接口的 fun+abn 用例合并为一次 LLM 调用，附带检测重复测试逻辑
