@@ -200,11 +200,15 @@ class DesignerAgent(BaseAgent):
                 output_dir,
             )
 
-        # 合并文本设计到结果
+        # 合并文本设计到结果；强制覆盖 category/interface（不信任 LLM 返回值）
         test_cases = code_result.get("test_cases", [])
         for tc in test_cases:
             if not tc.get("text_content"):
                 tc["text_content"] = text_content
+            # LLM 可能返回错误的 category（如被要求生成 abn 却返回 fun），
+            # 导致文件名错误 → 覆盖性检查永远不通过 → 死循环
+            tc["category"] = category
+            tc["interface"] = iface_name
 
         return self._write_test_files(test_cases, output_dir)
 
