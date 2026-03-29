@@ -233,7 +233,10 @@ class Orchestrator:
                     os.replace(prev_report, backup)
                     logger.info(f"上一轮审查报告已备份: {os.path.basename(backup)}")
 
-                review_result = self.reviewer.run(interfaces, self.output_dir)
+                review_result = self.reviewer.run(
+                    interfaces, self.output_dir,
+                    is_first_round=(round_num == 1),
+                )
 
                 if review_result["status"] == "fail":
                     issues = review_result.get("issues", [])

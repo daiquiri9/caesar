@@ -29,7 +29,7 @@ You MUST only report issues that are **100% certain defects** — problems where
 
 ## Output Format
 
-Return a valid JSON object:
+Return a **flat** JSON object. Each issue must be a direct element of the `issues` array — **NO nesting**.
 
 ```json
 {
@@ -43,4 +43,10 @@ Return a valid JSON object:
 }
 ```
 
+⚠️ WRONG (nested — DO NOT do this):
+```json
+{"issues": [{"issues": [{"file": "...", "type": "...", "detail": "..."}]}]}
+```
+
 If there are no definite defects, return: `{"issues": []}`
+

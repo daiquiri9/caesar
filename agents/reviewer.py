@@ -34,12 +34,13 @@ class ReviewerAgent(BaseAgent):
         super().__init__(llm, prompts_dir)
         self._code_prompt = self._load_prompt("reviewer_code.md")
 
-    def run(self, interfaces: dict, test_dir: str) -> dict:
+    def run(self, interfaces: dict, test_dir: str, is_first_round: bool = True) -> dict:
         """执行审查
 
         Args:
             interfaces: 接口清单
             test_dir: 测试用例目录
+            is_first_round: 是否为第1轮全量生成，仅第1轮执行 LLM 语义审查
 
         Returns:
             审查报告 dict (ReviewReport.to_dict())
@@ -67,9 +68,15 @@ class ReviewerAgent(BaseAgent):
         all_issues.extend(knowledge_issues)
         logger.info(f"[Reviewer] 知识库匹配: {len(knowledge_issues)} 个问题")
 
-        # 阶段 4: LLM 语义审查（只聚焦确定性检查无法覆盖的逻辑问题）
+        # 阶段 4: LLM 语义审查
+        # 仅第1轮全量生成后执行；修复轮改动范围小，确定性检查已足够
         has_issues = len(all_issues) > 0
-        if has_issues:
+        if not is_first_round:
+            logger.info(
+                "[Reviewer] 阶段 4: 跳过 LLM 审查"
+                "（修复轮仅依赖确定性检查）"
+            )
+        elif has_issues:
             logger.info(
                 "[Reviewer] 阶段 4: 跳过 LLM 审查"
                 f"（阶段 1-3 已有 {len(all_issues)} 个问题先修再审）"
@@ -506,12 +513,12 @@ class ReviewerAgent(BaseAgent):
         return deduped
 
     def _check_code_quality(self, test_dir: str) -> dict:
-        """阶段 4: LLM 语义审查（每个文件独立调用，精准上下文）"""
+        """阶段 4: LLM 语义审查（同接口 fun+abn 配对调用，减少 LLM 调用次数）"""
         import threading
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         # 收集所有代码文件
-        code_files = {}
+        code_files: dict[str, str] = {}
         for filename in sorted(os.listdir(test_dir)):
             if filename.endswith((".c", ".sh")):
                 filepath = os.path.join(test_dir, filename)
@@ -524,11 +531,26 @@ class ReviewerAgent(BaseAgent):
         if not code_files:
             return {"status": "pass", "issues": []}
 
+        # 按接口分组：同一接口的 fun + abn 配对
+        groups: dict[str, list[str]] = {}
+        for name in code_files:
+            iface = self._extract_interface_from_filename(name)
+            groups.setdefault(iface, []).append(name)
+
         all_issues: list[dict] = []
         lock = threading.Lock()
 
-        def review_one(name: str, content: str) -> None:
-            lang = "c" if name.endswith(".c") else "bash"
+        def review_group(filenames: list[str]) -> None:
+            """审查一组文件（同接口的 fun+abn）"""
+            # 拼接同接口测试代码
+            sections = []
+            for name in filenames:
+                lang = "c" if name.endswith(".c") else "bash"
+                sections.append(f"### {name}\n```{lang}\n{code_files[name]}\n```")
+
+            code_block = "\n\n".join(sections)
+            group_desc = " + ".join(filenames)
+
             user_message = f"""审查以下测试代码，**只报告 100% 确定的缺陷**。
 
 已由静态检查覆盖，**禁止重复报告**：
@@ -539,6 +561,7 @@ class ReviewerAgent(BaseAgent):
 2. 必然崩溃（malloc 返回 NULL 后立即解引用，无任何 check）
 3. 资源泄漏导致测试无法清理（fd 未关闭阻塞后续测试）
 4. fork 子进程未 _exit() 导致执行父进程代码
+5. fun 和 abn 测试逻辑重复（同一接口的两个文件测了完全相同的场景）
 
 **禁止报告**：
 - "可能会"、"在某些平台上"、"一个好的 API 应该" — 这些是猜测，不是缺陷
@@ -547,10 +570,7 @@ class ReviewerAgent(BaseAgent):
 
 如果你不确定，就不要报告。没有问题时返回 {{"issues": []}}
 
-### {name}
-```{lang}
-{content}
-```
+{code_block}
 """
             try:
                 result = self.llm.chat_json([
@@ -567,29 +587,34 @@ class ReviewerAgent(BaseAgent):
                     i for i in issues
                     if i.get("file") or i.get("detail")
                 ]
-                # 补全 file 字段（LLM 可能遗漏）
+                # 补全 file 字段（LLM 可能遗漏）— 单文件组时可推断
                 for i in issues:
-                    if not i.get("file"):
-                        i["file"] = name
+                    if not i.get("file") and len(filenames) == 1:
+                        i["file"] = filenames[0]
                 if issues:
                     with lock:
                         all_issues.extend(issues)
             except Exception as e:
-                logger.warning(f"[Reviewer] LLM 审查 {name} 失败: {e}")
+                logger.warning(f"[Reviewer] LLM 审查 {group_desc} 失败: {e}")
 
-        # 并发审查，每个文件独立 LLM 调用
-        logger.info(f"[Reviewer] LLM 审查 {len(code_files)} 个文件（每文件独立调用）")
-        with ThreadPoolExecutor(max_workers=3) as executor:
+        # 并发审查，每组一个 LLM 调用
+        batch_groups = list(groups.values())
+        logger.info(
+            f"[Reviewer] LLM 审查 {len(code_files)} 个文件，"
+            f"{len(batch_groups)} 组（按接口配对）"
+        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
             futures = {
-                executor.submit(review_one, name, content): name
-                for name, content in code_files.items()
+                executor.submit(review_group, fnames): fnames
+                for fnames in batch_groups
             }
             for future in as_completed(futures):
-                name = futures[future]
+                fnames = futures[future]
                 try:
                     future.result()
                 except Exception as e:
-                    logger.warning(f"[Reviewer] {name} 审查异常: {e}")
+                    logger.warning(f"[Reviewer] {fnames} 审查异常: {e}")
+
 
         return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 
