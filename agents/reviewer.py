@@ -490,11 +490,15 @@ class ReviewerAgent(BaseAgent):
 
     @staticmethod
     def _dedup_issues(issues: list[dict]) -> list[dict]:
-        """按 (file, type) 去重，保留首次出现的 issue"""
+        """按 (file, type) 去重，过滤空壳 issue，保留首次出现的 issue"""
         issues = [i for i in issues if isinstance(i, dict)]
         seen: set[tuple[str, str]] = set()
         deduped: list[dict] = []
         for issue in issues:
+            # 过滤空壳 issue（LLM 返回畸形嵌套结构时产生）
+            if not issue.get("detail") and not issue.get("file"):
+                logger.warning(f"[Reviewer] 丢弃空壳 issue: {issue}")
+                continue
             key = (issue.get("file", ""), issue.get("type", ""))
             if key not in seen:
                 seen.add(key)
@@ -558,6 +562,15 @@ class ReviewerAgent(BaseAgent):
                     issues = [i for i in result if isinstance(i, dict)]
                 elif isinstance(result, dict):
                     issues = [i for i in result.get("issues", []) if isinstance(i, dict)]
+                # 过滤空壳 issue：必须有 file + detail，否则 Designer 无法定位修复
+                issues = [
+                    i for i in issues
+                    if i.get("file") or i.get("detail")
+                ]
+                # 补全 file 字段（LLM 可能遗漏）
+                for i in issues:
+                    if not i.get("file"):
+                        i["file"] = name
                 if issues:
                     with lock:
                         all_issues.extend(issues)
