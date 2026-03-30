@@ -35,25 +35,24 @@ You MUST return a valid JSON object with this structure:
   "description": "Brief project description",
   "interfaces": [
     {
-      "type": "cli | api | config | ioctl | kernel_param | procfs",
-      "name": "interface name (function name or CLI command)",
+      "name": "function_name or CLI command",
+      "file": "relative/path/to/header.h",
       "description": "What this interface does",
-      "details": {
-        // For API: "signature": "int func(args)", "header": "file.h"
-        // For CLI: "args": [{"flag": "-u", "arg": "user", "description": "..."}]
-        // For ioctl: "command": "IOCTL_CMD", "argument": "struct xxx"
-      },
-      "source_file": "relative/path/to/file.c",
-      "test_priority": "high | medium | low"
+      "return_type": "int",
+      "params": [
+        {"name": "arg1", "type": "int"},
+        {"name": "arg2", "type": "const char *"}
+      ]
     }
   ]
 }
 ```
+
+**IMPORTANT**: Each interface object must have EXACTLY these fields: `name`, `file`, `description`, `return_type`, `params`. Do NOT add extra fields like `type`, `details`, `source_file`, or `test_priority`.
 
 ## Rules
 
 1. **Skip static functions** — they are internal and not testable from outside
 2. **Deduplicate** — prefer higher-level wrappers over raw ioctl/syscall interfaces
 3. **Determine project type** from the code structure (presence of `module_init`/`module_exit` = kernel, presence of `main()` or shared library = userspace)
-4. Set test_priority: high = core functionality or security-critical, medium = common usage, low = debug/utility
-5. Use the tree-sitter structural data to verify function visibility (static vs non-static)
+4. Use the tree-sitter structural data to verify function visibility (static vs non-static)
