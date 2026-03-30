@@ -253,16 +253,29 @@ class DockerManager:
     ) -> str:
         """构建批量编译+执行的 shell 脚本
 
+        源文件预编译为静态库（一次），每个测试只做链接。
         每个测试用 subshell + timeout 隔离，一个崩溃不影响其他测试。
         """
-        cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
-        src_str = " ".join(source_files)
         parts: list[str] = []
 
         # 安装额外依赖（仅 1 次）
         if extra_packages:
             pkg_str = " ".join(extra_packages)
             parts.append(f"yum install -y {pkg_str} > /dev/null 2>&1")
+
+        # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
+        lib_name = "_caesar_project.a"
+        if source_files:
+            src_str = " ".join(source_files)
+            parts.append("# 预编译项目源文件")
+            parts.append(
+                f"clang -c {src_str} {include_flags} -Wall -Wno-error 2>&1"
+            )
+            parts.append(f"ar rcs {lib_name} *.o 2>/dev/null")
+            parts.append("rm -f *.o")
+            lib_link = lib_name
+        else:
+            lib_link = ""
 
         for tf in test_files:
             filename = tf["filename"]
@@ -279,10 +292,10 @@ class DockerManager:
                     f"--checks='{tidy_checks}' "
                     f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
                 )
-                # clang -fixit: 编译失败时尝试自动修复再重试
+                # 编译测试文件并链接静态库
                 compile_cmd = (
-                    f"clang -o {basename} {filename} {src_str} "
-                    f"{include_flags} {cov_flags} "
+                    f"clang -o {basename} {filename} {lib_link} "
+                    f"{include_flags} "
                     f"-Wall -Wno-error -lpthread"
                 )
                 parts.append(
@@ -297,6 +310,10 @@ class DockerManager:
                     f"(timeout {TIMEOUT_TEST_EXEC} bash {filename} 2>&1); "
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
+
+        # 清理静态库
+        if source_files:
+            parts.append(f"rm -f {lib_name}")
 
         return "\n".join(parts) + "\n"
 
