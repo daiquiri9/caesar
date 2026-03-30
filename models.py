@@ -18,15 +18,23 @@ from dataclasses import fields as dc_fields
 logger = logging.getLogger(__name__)
 
 
+_warned_fields: set[tuple] = set()
+
+
 def _warn_dropped_fields(cls: type, d: dict) -> None:
     """检测 from_dict 过程中将被丢弃的字段，开发期尽早暴露数据管道断裂。"""
     known = {f.name for f in dc_fields(cls)}
-    extra = set(d.keys()) - known
-    if extra:
-        logger.warning(
-            f"[数据契约] {cls.__name__}.from_dict: 丢弃未知字段 {sorted(extra)}，"
-            "请检查是否需要在 dataclass 中添加这些字段"
-        )
+    extra = sorted(set(d.keys()) - known)
+    if not extra:
+        return
+    key = (cls.__name__, tuple(extra))
+    if key in _warned_fields:
+        return
+    _warned_fields.add(key)
+    logger.warning(
+        f"[数据契约] {cls.__name__}.from_dict: 丢弃未知字段 {extra}，"
+        "请检查是否需要在 dataclass 中添加这些字段"
+    )
 
 
 # ============================================================
