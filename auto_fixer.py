@@ -54,6 +54,9 @@ def auto_fix_test_dir(test_dir: str) -> int:
 def fix_c_file(content: str) -> str:
     """对单个 C 文件应用所有确定性修复规则。"""
 
+    # 0. 清除控制字符（LLM 输出偶尔夹带 SOH/STX 等不可见字符）
+    content = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', content)
+
     # 1. SIGSEGC → SIGSEGV (typo)
     content = content.replace("SIGSEGC", "SIGSEGV")
 
