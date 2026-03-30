@@ -158,7 +158,9 @@ def merge_knowledge(
 ) -> list[dict]:
     """合并新知识到已有知识库（去重）
 
-    去重规则: 同一 (api, pattern) 只保留最新的条目
+    去重规则:
+    1. 同一 (api, pattern) 只保留最新的条目
+    2. 同一 lesson 出现 ≥3 个不同 API 时，合并为通用条目（api=''），节省 prompt 上下文
     """
     # 以 (api, pattern) 为 key，后出现的覆盖先出现的
     index: dict[tuple[str, str], dict] = {}
@@ -168,5 +170,24 @@ def merge_knowledge(
     for entry in new_entries:
         key = (entry.get("api", ""), entry.get("pattern", ""))
         index[key] = entry
+
+    # 同一 lesson 跨 ≥3 个 API 时，升级为通用条目
+    from collections import defaultdict
+    lesson_apis: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for key, entry in index.items():
+        lesson = entry.get("lesson", "")
+        if lesson and key[0]:  # 只统计有 API 的条目
+            lesson_apis[lesson].append(key)
+
+    for _lesson, keys in lesson_apis.items():
+        if len(keys) >= 3:
+            # 取最新的一条作为通用条目
+            latest = max((index[k] for k in keys), key=lambda e: e.get("round", 0))
+            generic = {**latest, "api": ""}
+            # 删除所有 API 专属条目，保留通用条目
+            for k in keys:
+                del index[k]
+            generic_key = ("", generic.get("pattern", ""))
+            index[generic_key] = generic
 
     return list(index.values())
