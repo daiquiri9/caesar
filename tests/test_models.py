@@ -77,6 +77,34 @@ def test_all_dataclass_fields_in_from_dict():
         )
 
 
+
+
+def test_parse_batch_output_fields_subset_of_testresult():
+    """生产者（_parse_batch_output）返回的字段必须是 TestResult 定义字段的子集
+
+    防止上游新增字段而 dataclass 未同步的问题（如 duration 事件）。
+    """
+    from utils.docker_manager import DockerManager
+
+    dm = DockerManager({"runner": {"docker_image": "test:latest"}})
+    # 模拟一段正常输出
+    fake_output = (
+        f"{dm._MARKER_START} test_foo.c\n"
+        f"hello world\n"
+        f"{dm._MARKER_END} test_foo.c 0\n"
+    )
+    results = dm._parse_batch_output(fake_output, [{"filename": "test_foo.c", "type": "c"}])
+    assert len(results) == 1
+
+    result_keys = set(results[0].keys())
+    dataclass_keys = {f.name for f in dc_fields(TestResult)}
+    extra = result_keys - dataclass_keys
+    assert not extra, (
+        f"_parse_batch_output 返回了 TestResult 未定义的字段: {extra}，"
+        f"请在 TestResult dataclass 中添加这些字段"
+    )
+
+
 if __name__ == "__main__":
     import pytest
     pytest.main([__file__, "-v"])
