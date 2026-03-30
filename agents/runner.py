@@ -80,6 +80,8 @@ class RunnerAgent(BaseAgent):
             f"[Runner] 执行完成: {status.upper()} "
             f"({report.passed}/{len(results)} 通过)"
         )
+        for f in result.get("failures", []):
+            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('file','')} — {f.get('detail','')[:120]}")
 
         # 保存执行报告
         report_path = os.path.join(test_dir, "run_report.json")

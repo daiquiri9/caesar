@@ -664,15 +664,14 @@ class ReviewerAgent(BaseAgent):
                     i for i in issues
                     if i.get("file") or i.get("detail")
                 ]
-                # 补全 file 字段（LLM 可能遗漏）— 单文件组时可推断
+                # 补全 file 字段 + 打印摘要（单次遍历）
                 for i in issues:
                     if not i.get("file") and len(filenames) == 1:
                         i["file"] = filenames[0]
+                    logger.info(
+                        f"[Reviewer] LLM 发现: {i.get('file', '?')} → {i.get('detail', '?')}"
+                    )
                 if issues:
-                    for i in issues:
-                        logger.info(
-                            f"[Reviewer] LLM 发现: {i.get('file', '?')} → {i.get('detail', '?')}"
-                        )
                     with lock:
                         all_issues.extend(issues)
             except Exception as e:
