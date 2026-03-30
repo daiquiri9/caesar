@@ -113,6 +113,69 @@ class ReviewerAgent(BaseAgent):
 
         return result
 
+    def review_interface(
+        self,
+        interface_name: str,
+        interface_info: dict,
+        test_dir: str,
+        is_first_gen: bool = True,
+    ) -> dict:
+        """审查单个接口的测试用例（逐接口闭环模式）
+
+        Args:
+            interface_name: 接口名
+            interface_info: 接口信息 dict（含 name 字段）
+            test_dir: 测试用例目录
+            is_first_gen: 是否为首次生成（首次做 LLM 审查，修复轮跳过）
+
+        Returns:
+            审查报告 dict (ReviewReport.to_dict())
+        """
+        safe_name = sanitize_name(interface_name)
+        # 只处理该接口的文件
+        target = set()
+        for f in os.listdir(test_dir):
+            if f.startswith(f"test_{safe_name}_") and f.endswith((".c", ".sh", ".md")):
+                target.add(f)
+
+        logger.info(f"[Reviewer] 审查接口 {interface_name} ({len(target)} 个文件)")
+
+        all_issues: list[dict] = []
+
+        # 阶段 1: 覆盖性（只检查该接口）
+        single_iface = {"interfaces": [interface_info]}
+        cov = self._check_coverage(single_iface, test_dir)
+        all_issues.extend(cov.get("issues", []))
+
+        # 阶段 2: 语法
+        all_issues.extend(self._check_syntax(test_dir, target_files=target))
+
+        # 阶段 3: 知识库
+        all_issues.extend(self._check_known_issues(test_dir, target_files=target))
+
+        # 阶段 4: LLM 审查（首次生成 + 无确定性问题时执行）
+        if not is_first_gen:
+            logger.info("[Reviewer] 跳过 LLM 审查（修复轮）")
+        elif all_issues:
+            logger.info(f"[Reviewer] 跳过 LLM 审查（已有 {len(all_issues)} 个确定性问题）")
+        else:
+            llm_result = self._check_code_quality(test_dir, target_files=target)
+            all_issues.extend(llm_result.get("issues", []))
+
+        all_issues = self._dedup_issues(all_issues)
+        issues = [ReviewIssue.from_dict(i) for i in all_issues]
+        status = "pass" if not issues else "fail"
+
+        report = ReviewReport(
+            status=status,
+            total_issues=len(issues),
+            issues=issues,
+        )
+        logger.info(
+            f"[Reviewer] 接口 {interface_name}: {status.upper()} (缺陷 {len(issues)})"
+        )
+        return report.to_dict()
+
     def _check_coverage(self, interfaces: dict, test_dir: str) -> dict:
         """覆盖性检查：纯 Python 文件名匹配，不依赖 LLM"""
         test_files = set(self._list_test_files(test_dir))
@@ -227,11 +290,13 @@ class ReviewerAgent(BaseAgent):
             base = base[5:]
         return base
 
-    def _check_syntax(self, test_dir: str) -> list[dict]:
+    def _check_syntax(self, test_dir: str, target_files: set[str] | None = None) -> list[dict]:
         """静态语法检查（bash -n for shell, 基本检查 for C）"""
         issues = []
 
         for filename in os.listdir(test_dir):
+            if target_files and filename not in target_files:
+                continue
             filepath = os.path.join(test_dir, filename)
             if not os.path.isfile(filepath):
                 continue
@@ -455,7 +520,7 @@ class ReviewerAgent(BaseAgent):
 
         return issues
 
-    def _check_known_issues(self, test_dir: str) -> list[dict]:
+    def _check_known_issues(self, test_dir: str, target_files: set[str] | None = None) -> list[dict]:
         """知识库驱动检查：已知问题回查（0 token）
 
         用 knowledge.json 中的已知模式匹配当前文件，
@@ -467,6 +532,8 @@ class ReviewerAgent(BaseAgent):
 
         issues: list[dict] = []
         for filename in os.listdir(test_dir):
+            if target_files and filename not in target_files:
+                continue
             if not filename.endswith((".c", ".sh")):
                 continue
             filepath = os.path.join(test_dir, filename)
@@ -522,12 +589,14 @@ class ReviewerAgent(BaseAgent):
                 deduped.append(issue)
         return deduped
 
-    def _check_code_quality(self, test_dir: str) -> dict:
+    def _check_code_quality(self, test_dir: str, target_files: set[str] | None = None) -> dict:
         """阶段 4: LLM 语义审查（同接口 fun+abn 配对调用，减少 LLM 调用次数）"""
 
-        # 收集所有代码文件
+        # 收集代码文件（可过滤）
         code_files: dict[str, str] = {}
         for filename in sorted(os.listdir(test_dir)):
+            if target_files and filename not in target_files:
+                continue
             if filename.endswith((".c", ".sh")):
                 filepath = os.path.join(test_dir, filename)
                 try:

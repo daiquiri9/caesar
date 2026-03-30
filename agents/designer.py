@@ -90,6 +90,49 @@ class DesignerAgent(BaseAgent):
         logger.info(f"[Designer] 生成完成，共 {len(written_files)} 个测试文件")
         return written_files
 
+    def generate_interface(
+        self,
+        project_name: str,
+        interface: dict,
+        output_dir: str,
+        structural: dict | None = None,
+        project_path: str | None = None,
+    ) -> list[dict]:
+        """为单个接口生成 fun+abn 测试用例（逐接口闭环模式）
+
+        每次调用前重新加载 knowledge，确保前一个接口的教训能注入当前接口。
+
+        Args:
+            project_name: 项目名
+            interface: 接口信息 dict
+            output_dir: 输出目录
+            structural: tree-sitter 结构化分析数据
+            project_path: 项目源码路径
+
+        Returns:
+            生成的测试文件信息列表
+        """
+        self._structural = structural or {}
+        self._project_path = project_path or ""
+        os.makedirs(output_dir, exist_ok=True)
+        self._deploy_libs(output_dir)
+
+        iface_name = interface.get("name", "unknown")
+        logger.info(f"[Designer] 生成接口 {iface_name} 的测试用例")
+
+        all_written = []
+        for cat in TEST_CATEGORY_KEYS:
+            # 每个 category 前重新加载 knowledge（前一个接口的教训可能已更新）
+            self._knowledge = load_knowledge(output_dir)
+            try:
+                written = self._generate_one(project_name, interface, cat, output_dir)
+                all_written.extend(written)
+            except Exception as e:
+                logger.error(f"[Designer] 生成失败: {iface_name}/{cat}: {e}")
+
+        logger.info(f"[Designer] 接口 {iface_name} 完成，{len(all_written)} 个文件")
+        return all_written
+
     def _generate_all(
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:

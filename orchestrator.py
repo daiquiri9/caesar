@@ -19,12 +19,9 @@ from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
     PHASE_COMPLETED,
-    PHASE_DESIGNER_ERROR,
-    PHASE_MAX_ROUNDS,
-    PHASE_REVIEW_FAILED,
-    PHASE_REVIEWED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
+    sanitize_name,
 )
 from knowledge import (
     extract_knowledge,
@@ -91,8 +88,16 @@ class Orchestrator:
         logging.getLogger().addHandler(handler)
         logger.info(f"项目日志: {log_path}")
 
+    # 每接口最大修复轮次
+    MAX_FIX_PER_INTERFACE = 3
+
     def run(self) -> bool:
-        """执行完整的测试生成流程
+        """执行完整的测试生成流程（逐接口闭环模式）
+
+        流程:
+            1. Analyzer（一次）
+            2. 逐接口: Designer → AutoFix → Reviewer → Runner → 提取 knowledge
+            3. 全量 Runner 验证
 
         Returns:
             是否所有测试全部通过
@@ -102,14 +107,12 @@ class Orchestrator:
         logger.info(f"项目: {self.project_name}")
         logger.info(f"源码: {self.project_path}")
         logger.info(f"输出: {self.output_dir}")
-        logger.info(f"最大轮次: {self.max_rounds}")
         logger.info("=" * 60)
 
         os.makedirs(self.output_dir, exist_ok=True)
 
         # 尝试恢复状态
         state = self._load_state()
-        start_round = state.get("current_round", 0)
         interfaces = state.get("interfaces")
 
         # === 阶段 1: Analyzer（仅执行一次）===
@@ -131,191 +134,212 @@ class Orchestrator:
 
         # 加载结构化分析数据（供 designer 精准上下文注入）
         structural = self._load_structural()
+        interface_list = interfaces.get("interfaces", [])
+        project_name = interfaces.get("project", self.project_name)
 
-        # === 阶段 2: 循环 designer → reviewer → runner ===
-        feedback = state.get("feedback")
-        # 基础设施错误（如 Docker 构建失败）不应传回 Designer
-        # 防御: state.json 中的 feedback 可能含非 dict 元素（旧数据残留）
-        if feedback:
-            feedback = [f for f in feedback if isinstance(f, dict) and f.get("type") != "infra_error"]
-            feedback = feedback or None
+        # === 阶段 2: 逐接口闭环 ===
+        completed = set(state.get("completed_interfaces", []))
         all_test_files = state.get("test_files", [])
 
-        # 从 reviewed/runner_error 恢复时，跳过 Reviewer 直接进 Runner
-        restored_phase = state.get("phase", "")
-        skip_reviewer = restored_phase in (PHASE_REVIEWED, PHASE_RUNNER_ERROR) and not feedback
-
-        for round_num in range(start_round + 1, self.max_rounds + 1):
-            logger.info("")
-            logger.info("=" * 40)
-            logger.info(f"=== 第 {round_num}/{self.max_rounds} 轮 ===")
-            logger.info("=" * 40)
-
-            # --- Designer ---
-            # 检查磁盘上是否已有测试文件，如果有则跳过生成
-            existing_c_files = [
-                f for f in os.listdir(self.output_dir)
-                if f.startswith("test_") and f.endswith(".c")
-            ]
-
-            if existing_c_files and not feedback:
-                logger.info("")
-                logger.info("-" * 30)
-                logger.info(f"Designer: 跳过（已有 {len(existing_c_files)} 个测试文件）")
-                logger.info("-" * 30)
-                # 从磁盘文件构建 test_files 列表
-                test_files = []
-                for filename in existing_c_files:
-                    md_file = filename.replace(".c", ".md")
-                    ext = os.path.splitext(filename)[1]
-                    file_type = "c" if ext == ".c" else "sh" if ext == ".sh" else "unknown"
-                    test_files.append({
-                        "filename": filename,
-                        "type": file_type,
-                        "md_file": md_file if os.path.exists(os.path.join(self.output_dir, md_file)) else None,
-                        "dependencies": [],
-                    })
-            else:
-                logger.info("")
-                logger.info("-" * 30)
-                logger.info("Designer: 生成/修复测试用例")
-                logger.info("-" * 30)
-
-                try:
-                    test_files = self.designer.run(
-                        interfaces, self.output_dir, feedback=feedback,
-                        structural=structural, project_path=self.project_path,
-                    )
-                except Exception as e:
-                    logger.error(f"Designer 异常: {e}")
-                    logger.info("将在下一轮重试...")
-                    feedback = [{"type": PHASE_DESIGNER_ERROR, "detail": str(e)}]
-                    self._save_checkpoint(
-                        PHASE_DESIGNER_ERROR, interfaces, round_num, all_test_files,
-                        feedback=feedback,
-                    )
-                    continue
-
-            # 合并测试文件列表（去重）
-            existing_names = {f["filename"] for f in all_test_files}
-            for tf in test_files:
-                if tf["filename"] not in existing_names:
-                    all_test_files.append(tf)
-                else:
-                    # 更新已有文件信息
-                    for i, existing in enumerate(all_test_files):
-                        if existing["filename"] == tf["filename"]:
-                            all_test_files[i] = tf
-                            break
-
-            # --- Auto-Fix（确定性修复，0 token）---
-            fixed_count = auto_fix_test_dir(self.output_dir)
-            if fixed_count > 0:
-                logger.info(f"Auto-Fix: 自动修复 {fixed_count} 个文件")
-
-            # --- Reviewer ---
-            if skip_reviewer:
-                logger.info("")
-                logger.info("-" * 30)
-                logger.info("Reviewer: 跳过（从 reviewed/runner_error 恢复，用例未变更）")
-                logger.info("-" * 30)
-                skip_reviewer = False  # 仅首轮跳过，后续轮正常审查
-            else:
-                logger.info("")
-                logger.info("-" * 30)
-                logger.info("Reviewer: 审查测试用例")
-                logger.info("-" * 30)
-
-                # 备份上一轮的审查报告（供人工对比）
-                prev_report = os.path.join(self.output_dir, "review_report.json")
-                if os.path.isfile(prev_report):
-                    backup = f"{prev_report}.{round_num - 1}"
-                    os.replace(prev_report, backup)
-                    logger.info(f"上一轮审查报告已备份: {os.path.basename(backup)}")
-
-                review_result = self.reviewer.run(
-                    interfaces, self.output_dir,
-                    is_first_round=(round_num == 1),
-                )
-
-                if review_result["status"] == "fail":
-                    issues = review_result.get("issues", [])
-                    logger.warning(
-                        f"Reviewer 发现 {len(issues)} 个问题需修复，交回 Designer"
-                    )
-                    # 写入知识库
-                    self._accumulate_knowledge(issues, "reviewer", round_num)
-                    feedback = issues
-                    self._save_checkpoint(
-                        PHASE_REVIEW_FAILED, interfaces, round_num, all_test_files,
-                        feedback=feedback,
-                    )
-                    continue
-
-                logger.info("Reviewer 审查通过")
-
-            # --- Runner ---
-            logger.info("")
-            logger.info("-" * 30)
-            logger.info("Runner: 编译并执行测试")
-            logger.info("-" * 30)
-
-            try:
-                run_result = self.runner.run(self.output_dir, all_test_files)
-            except RuntimeError as e:
-                logger.error(f"Runner 执行失败: {e}")
-                logger.error("这是基础设施错误（如镜像构建失败），不是用例问题，终止流程")
-                self._save_checkpoint(
-                    PHASE_RUNNER_ERROR, interfaces, round_num, all_test_files,
-                    feedback=[{"type": "infra_error", "detail": str(e)}],
-                )
-                raise  # 终止流程，不交回 Designer
-
-            if run_result["status"] == "fail":
-                failures = run_result.get("failures", [])
-                logger.warning(
-                    f"Runner: {run_result['failed']}/{run_result['total']} 个测试失败，"
-                    f"交回 Designer 修复"
-                )
-                # 写入知识库
-                self._accumulate_knowledge(failures, "runner", round_num)
-                feedback = failures
-                self._save_checkpoint(
-                    PHASE_RUNNER_FAILED, interfaces, round_num, all_test_files,
-                    feedback=feedback,
-                )
+        total = len(interface_list)
+        for idx, iface in enumerate(interface_list, 1):
+            iface_name = iface.get("name", "unknown")
+            if iface_name in completed:
+                logger.info(f"[{idx}/{total}] 接口 {iface_name}: 已完成，跳过")
                 continue
 
-            # === 全部通过 ===
             logger.info("")
-            logger.info("=" * 60)
-            logger.info("🎉 所有测试通过!")
-            logger.info("=" * 60)
+            logger.info("=" * 40)
+            logger.info(f"[{idx}/{total}] 接口: {iface_name}")
+            logger.info("=" * 40)
 
-            # 生成最终报告
-            self._generate_final_report(interfaces, all_test_files, run_result)
-
-            self._save_checkpoint(
-                PHASE_COMPLETED, interfaces, round_num, all_test_files,
-                completed_at=datetime.now().isoformat(),
+            passed = self._process_one_interface(
+                project_name, iface, interfaces, structural,
+                all_test_files, completed, idx, total,
             )
 
-            return True
+            if passed:
+                completed.add(iface_name)
+            else:
+                logger.warning(f"接口 {iface_name} 未通过，继续下一个")
+                completed.add(iface_name)  # 标记为已处理，避免死循环
 
-        # 达到最大轮次
-        logger.error("")
-        logger.error("=" * 60)
-        logger.error(f"达到最大轮次 ({self.max_rounds})，仍有测试未通过")
-        logger.error("请手动检查问题并调整")
-        logger.error("=" * 60)
+            # 保存进度
+            self._save_state({
+                "interfaces": interfaces,
+                "current_round": 0,
+                "phase": "per_interface",
+                "completed_interfaces": list(completed),
+                "test_files": all_test_files,
+            })
 
-        self._generate_final_report(interfaces, all_test_files, None)
-        self._save_checkpoint(
-            PHASE_MAX_ROUNDS, interfaces, self.max_rounds, all_test_files,
-            feedback=feedback,
-        )
+        # === 阶段 3: 全量 Runner 验证 ===
+        logger.info("")
+        logger.info("=" * 60)
+        logger.info("阶段 3: 全量 Runner 验证")
+        logger.info("=" * 60)
+
+        try:
+            run_result = self.runner.run(self.output_dir, all_test_files)
+        except RuntimeError as e:
+            logger.error(f"Runner 执行失败: {e}")
+            self._save_state({
+                "interfaces": interfaces,
+                "phase": PHASE_RUNNER_ERROR,
+                "completed_interfaces": list(completed),
+                "test_files": all_test_files,
+                "feedback": [{"type": "infra_error", "detail": str(e)}],
+            })
+            raise
+
+        if run_result["status"] == "fail":
+            failures = run_result.get("failures", [])
+            logger.warning(
+                f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
+            )
+            self._accumulate_knowledge(failures, "runner_final", 0)
+            # 生成报告但标记未全部通过
+            self._generate_final_report(interfaces, all_test_files, run_result)
+            self._save_state({
+                "interfaces": interfaces,
+                "phase": PHASE_RUNNER_FAILED,
+                "completed_interfaces": list(completed),
+                "test_files": all_test_files,
+                "feedback": failures,
+            })
+            return False
+
+        # === 全部通过 ===
+        logger.info("")
+        logger.info("=" * 60)
+        logger.info("🎉 所有测试通过!")
+        logger.info("=" * 60)
+
+        self._generate_final_report(interfaces, all_test_files, run_result)
+        self._save_state({
+            "interfaces": interfaces,
+            "phase": PHASE_COMPLETED,
+            "completed_interfaces": list(completed),
+            "test_files": all_test_files,
+            "completed_at": datetime.now().isoformat(),
+        })
+        return True
+
+    def _process_one_interface(
+        self,
+        project_name: str,
+        interface: dict,
+        interfaces: dict,
+        structural: dict,
+        all_test_files: list[dict],
+        completed: set[str],
+        idx: int,
+        total: int,
+    ) -> bool:
+        """处理单个接口的完整闭环: 生成 → 审查 → 执行 → 修复
+
+        Returns:
+            该接口是否通过
+        """
+        iface_name = interface.get("name", "unknown")
+
+        # --- 1. Designer: 生成 fun+abn ---
+        try:
+            test_files = self.designer.generate_interface(
+                project_name, interface, self.output_dir,
+                structural=structural, project_path=self.project_path,
+            )
+        except Exception as e:
+            logger.error(f"Designer 异常 ({iface_name}): {e}")
+            return False
+
+        # 合并到全局列表
+        self._merge_test_files(all_test_files, test_files)
+
+        # --- 2. AutoFix ---
+        fixed = auto_fix_test_dir(self.output_dir)
+        if fixed > 0:
+            logger.info(f"Auto-Fix: 修复 {fixed} 个文件")
+
+        # --- 3. Review + Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复）---
+        is_first_gen = True
+        for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
+            # Review
+            review = self.reviewer.review_interface(
+                iface_name, interface, self.output_dir,
+                is_first_gen=is_first_gen,
+            )
+            if review["status"] == "fail":
+                issues = review.get("issues", [])
+                logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
+                self._accumulate_knowledge(issues, "reviewer", fix_round)
+                # 修复
+                if fix_round < self.MAX_FIX_PER_INTERFACE:
+                    fix_files = self.designer.run(
+                        interfaces, self.output_dir, feedback=issues,
+                        structural=structural, project_path=self.project_path,
+                    )
+                    self._merge_test_files(all_test_files, fix_files)
+                    auto_fix_test_dir(self.output_dir)
+                    is_first_gen = False
+                    continue
+                else:
+                    logger.warning(f"接口 {iface_name} 审查修复次数耗尽")
+                    return False
+
+            # Review PASS → Run
+            iface_test_files = [
+                tf for tf in all_test_files
+                if tf["filename"].startswith(f"test_{sanitize_name(iface_name)}_")
+            ]
+            if not iface_test_files:
+                logger.warning(f"接口 {iface_name} 无可执行文件")
+                return False
+
+            try:
+                run_result = self.runner.run(self.output_dir, iface_test_files)
+            except RuntimeError as e:
+                logger.error(f"Runner 异常 ({iface_name}): {e}")
+                return False
+
+            if run_result["status"] == "pass":
+                logger.info(f"✅ 接口 {iface_name} 通过")
+                return True
+
+            # Run failed → 提取知识 + 交回修复
+            failures = run_result.get("failures", [])
+            logger.warning(
+                f"Runner: {run_result['failed']}/{run_result['total']} 失败 "
+                f"(修复轮 {fix_round + 1})"
+            )
+            self._accumulate_knowledge(failures, "runner", fix_round)
+
+            if fix_round < self.MAX_FIX_PER_INTERFACE:
+                fix_files = self.designer.run(
+                    interfaces, self.output_dir, feedback=failures,
+                    structural=structural, project_path=self.project_path,
+                )
+                self._merge_test_files(all_test_files, fix_files)
+                auto_fix_test_dir(self.output_dir)
+                is_first_gen = False
+            else:
+                logger.warning(f"接口 {iface_name} 运行修复次数耗尽")
+                return False
 
         return False
+
+    @staticmethod
+    def _merge_test_files(all_files: list[dict], new_files: list[dict]):
+        """合并新文件到全局列表（去重，更新已有）"""
+        existing = {f["filename"]: i for i, f in enumerate(all_files)}
+        for tf in new_files:
+            name = tf["filename"]
+            if name in existing:
+                all_files[existing[name]] = tf
+            else:
+                all_files.append(tf)
+                existing[name] = len(all_files) - 1
+
 
     def _accumulate_knowledge(
         self, issues: list[dict], source: str, round_num: int
