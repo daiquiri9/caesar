@@ -423,6 +423,48 @@
 - `orchestrator.run()`：从「全量批处理轮次」改为「逐接口串行 + 全量 Runner 验证」
 - 核心收益：knowledge 在轮内流动，系统性问题第 1 个接口就发现
 
+## 2026-03-30(下午) Docker 编译修复 + 日志可观测性 + 头文件注入
+
+**背景**：Pipeline 对 libuuid 始终 0/N 通过。根因是 Docker 源文件发现扫描整个 workspace + `"lib"` 子串排除了 `"libuuid"` + 编译超时 + LLM 不知道正确的 include 路径。
+
+### Docker 源文件发现修复 (`d9b4ce6`, `a790fc8`)
+
+- `docker_manager.py`：`run_tests` 新增 `project_path` 参数，显式传入项目目录，不再从 test_dir 名推断
+- `docker_manager.py`：`_discover_workspace` 接受 `scan_dir` + `workspace_root` 双参数，只扫项目目录
+- `constants.py`：`"lib"` 从 `TEST_DIR_EXCLUDE_PATTERNS` 拆出为 `TEST_LIB_DIR_NAME`，路径段精确匹配
+- `runner.py` / `orchestrator.py`：两处 `runner.run()` 调用传入 `project_path`
+
+### 静态库预编译 (`8034011`)
+
+- `docker_manager.py`：`_build_batch_script` 在脚本开头预编译所有源文件为 `_caesar_project.a`，每个测试只做链接
+- 消除 libuuid 10 个源文件每测试重复编译，2 个测试从 240s 超时降到 ~30s
+
+### 日志可观测性 (`99f2be4`, `cc6b705`, `e6ae764`, `b0ed798`)
+
+- `reviewer.py`：LLM 发现的每个 issue 在 `_check_code_quality` 单次遍历中打印摘要（合并 file 补全 + 日志两个 for 循环）
+- `runner.py`：每个失败用例打印 `✗ [phase] file — detail`，不再只有 `FAIL (0/2 通过)`
+- `designer.py`：写入日志列出具体文件名
+- `docker_manager.py`：容器退出码非零或 stdout 为空时打印诊断信息
+- `models.py`：`TestResult` 加 `duration` 字段，消除 `丢弃未知字段` 警告
+
+### 头文件 include 路径注入 (`0a0d5fb`)
+
+- `context_builder.py`：新增 `_find_header_include()`，从 structural data 提取头文件名
+- `format_context_for_prompt`：在 prompt 开头注入 `## 项目头文件` 告知 LLM 正确 include 路径
+- 解决 LLM 反复写 `#include <uuid/uuid.h>` 修不好的问题
+
+### 确定性修复 (`5c08c6e`)
+
+- `auto_fixer.py`：新增规则 0 — 清除 C 文件中的控制字符（LLM 偶尔输出 SOH 等不可见字符）
+
+### 契约测试 (`2e14d91`)
+
+- `tests/test_models.py`：新增生产者→消费者方向测试（`_parse_batch_output` 字段 ⊆ `TestResult` 字段）
+
+### Bug 模式库 (`d6c7e59`)
+
+- `docs/bug_patterns.md`：新增 BP-011（子串过滤误伤）、BP-012（ARG_MAX）、BP-013（启发式路径推断）
+
 ---
 
 ## 设计决策备忘
@@ -451,3 +493,7 @@
 21. **逐接口闭环**：每个接口独立走 design→review→run→fix 闭环，knowledge 串行传播；全量 Runner 最后做一次交叉验证
 22. **Docker 脚本文件执行**：批量命令写入 .sh 文件执行，不通过 bash -c 参数传递，避免 ARG_MAX 限制
 23. **Knowledge 自动升级**：同一 lesson 跨 ≥3 个 API 时升级为通用条目，节省 prompt 上下文
+24. **project_path 显式传递**：已知信息显式传参，不在被调方做启发式推断（如 `removesuffix("_test")`）
+25. **静态库预编译**：项目源文件编译一次为 `.a`，每个测试只链接，避免重复编译和超时
+26. **头文件 include 注入**：context_builder 从 structural data 提取头文件名注入 prompt，LLM 不再猜系统路径
+27. **双向契约测试**：不仅测 dataclass→from_dict（正向），也测 producer→dataclass（反向），两个方向都有覆盖
