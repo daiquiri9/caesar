@@ -145,11 +145,19 @@ class ReviewerAgent(BaseAgent):
                     (base + ext) in test_files for ext in (".c", ".sh")
                 )
                 if not has_code:
+                    # 提取 interface 和 category，走 coverage_gap 同路径重新生成
+                    iface_name = self._extract_interface_from_filename(f)
+                    # 从文件名推断 category
+                    cat = ""
+                    for c in TEST_CATEGORY_KEYS:
+                        if f"_{c}." in f:
+                            cat = c
+                            break
                     issues.append({
                         "type": "missing_pair",
-                        "file": f,
-                        "detail": f"{f} 没有对应的 .c 或 .sh 文件",
-                        "suggestion": "生成对应的自动化测试代码",
+                        "interface": iface_name,
+                        "detail": f"接口 {iface_name} 的 {cat} 用例仅有 .md 缺少 .c/.sh（{f}）",
+                        "suggestion": f"为 {iface_name} 重新生成 {cat} 类型的测试代码",
                     })
                     continue
 
