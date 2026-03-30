@@ -180,7 +180,7 @@ class Orchestrator:
         logger.info("=" * 60)
 
         try:
-            run_result = self.runner.run(self.output_dir, all_test_files)
+            run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
         except RuntimeError as e:
             logger.error(f"Runner 执行失败: {e}")
             self._save_state({
@@ -297,7 +297,7 @@ class Orchestrator:
                 return False
 
             try:
-                run_result = self.runner.run(self.output_dir, iface_test_files)
+                run_result = self.runner.run(self.output_dir, iface_test_files, project_path=self.project_path)
             except RuntimeError as e:
                 logger.error(f"Runner 异常 ({iface_name}): {e}")
                 return False

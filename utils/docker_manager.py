@@ -170,13 +170,18 @@ class DockerManager:
                 duration=duration,
             )
 
-    def run_tests(self, test_dir: str, test_files: list[dict], extra_packages: list[str] | None = None) -> list[dict]:
+    def run_tests(
+        self, test_dir: str, test_files: list[dict],
+        extra_packages: list[str] | None = None,
+        project_path: str | None = None,
+    ) -> list[dict]:
         """在容器内编译并执行测试文件（批量模式：1 次 docker run）
 
         Args:
             test_dir: 测试目录路径
             test_files: 测试文件信息列表 [{"filename": "test_xxx.c", "type": "c"}, ...]
             extra_packages: 容器运行时需要额外安装的包
+            project_path: 项目源码目录（用于发现头文件和源文件）
 
         Returns:
             执行结果列表
@@ -184,19 +189,15 @@ class DockerManager:
         if not test_files:
             return []
 
-        # 自动发现项目源码中的头文件目录，生成 -I 参数
-        # test_dir 形如 workspace/libuuid_test/，项目目录为 workspace/libuuid/
         abs_test_dir = os.path.abspath(test_dir)
         workspace_dir = os.path.dirname(abs_test_dir)
-        test_basename = os.path.basename(abs_test_dir)
-        # 从 test 目录名推断项目目录（去掉 _test 后缀）
-        project_basename = test_basename.removesuffix("_test")
-        project_dir = os.path.join(workspace_dir, project_basename)
-        if os.path.isdir(project_dir):
-            scan_dir = project_dir
+
+        # 直接用调用方传入的项目路径，不猜
+        if project_path:
+            scan_dir = os.path.abspath(project_path)
         else:
-            scan_dir = workspace_dir  # fallback: 扫描整个 workspace
-            logger.warning(f"未找到项目目录 {project_dir}，回退扫描 {workspace_dir}")
+            scan_dir = workspace_dir
+            logger.warning("未传入 project_path，回退扫描整个 workspace")
         include_flags, source_files = self._discover_workspace(scan_dir, workspace_dir)
 
         if include_flags:

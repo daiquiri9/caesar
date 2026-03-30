@@ -27,12 +27,13 @@ class RunnerAgent(BaseAgent):
         self._image_ready = False
         self._extra_packages: list[str] = []
 
-    def run(self, test_dir: str, test_files: list[dict]) -> dict:
+    def run(self, test_dir: str, test_files: list[dict], project_path: str | None = None) -> dict:
         """在容器内编译并执行测试
 
         Args:
             test_dir: 测试用例目录
             test_files: 测试文件列表 [{"filename": "...", "type": "c|sh", "dependencies": [...]}]
+            project_path: 项目源码目录
 
         Returns:
             执行报告 dict (RunReport.to_dict())
@@ -55,7 +56,11 @@ class RunnerAgent(BaseAgent):
 
         # 3. 执行测试
         logger.info(f"[Runner] 执行 {len(executable_files)} 个测试文件...")
-        raw_results = self.docker.run_tests(test_dir, executable_files, extra_packages=self._extra_packages or None)
+        raw_results = self.docker.run_tests(
+            test_dir, executable_files,
+            extra_packages=self._extra_packages or None,
+            project_path=project_path,
+        )
 
         # 4. 汇总结果
         results = [TestResult.from_dict(r) for r in raw_results]
