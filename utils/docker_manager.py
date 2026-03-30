@@ -13,6 +13,7 @@ import time
 from constants import (
     TEST_DIR_EXCLUDE_PATTERNS,
     TEST_FILE_PREFIX,
+    TEST_LIB_DIR_NAME,
     TIMEOUT_DOCKER_BUILD,
     TIMEOUT_DOCKER_CLEANUP,
     TIMEOUT_DOCKER_INSPECT,
@@ -184,9 +185,19 @@ class DockerManager:
             return []
 
         # 自动发现项目源码中的头文件目录，生成 -I 参数
+        # test_dir 形如 workspace/libuuid_test/，项目目录为 workspace/libuuid/
         abs_test_dir = os.path.abspath(test_dir)
         workspace_dir = os.path.dirname(abs_test_dir)
-        include_flags, source_files = self._discover_workspace(workspace_dir)
+        test_basename = os.path.basename(abs_test_dir)
+        # 从 test 目录名推断项目目录（去掉 _test 后缀）
+        project_basename = test_basename.removesuffix("_test")
+        project_dir = os.path.join(workspace_dir, project_basename)
+        if os.path.isdir(project_dir):
+            scan_dir = project_dir
+        else:
+            scan_dir = workspace_dir  # fallback: 扫描整个 workspace
+            logger.warning(f"未找到项目目录 {project_dir}，回退扫描 {workspace_dir}")
+        include_flags, source_files = self._discover_workspace(scan_dir, workspace_dir)
 
         if include_flags:
             logger.info(f"自动发现头文件目录: {include_flags}")
@@ -336,8 +347,12 @@ class DockerManager:
 
         return results
 
-    def _discover_workspace(self, workspace_dir: str) -> tuple[str, list[str]]:
-        """一次 os.walk 扫描 workspace，同时收集头文件目录和源文件
+    def _discover_workspace(self, scan_dir: str, workspace_root: str) -> tuple[str, list[str]]:
+        """一次 os.walk 扫描项目目录，同时收集头文件目录和源文件
+
+        Args:
+            scan_dir: 实际扫描的目录（项目目录 or workspace）
+            workspace_root: workspace 根目录（容器内映射为 /workspace）
 
         Returns:
             (include_flags, source_files) — 编译用 -I 参数字符串 + 容器内源文件列表
@@ -345,10 +360,15 @@ class DockerManager:
         include_dirs: set[str] = set()
         source_files: list[str] = []
 
-        for root, _dirs, files in os.walk(workspace_dir):
-            rel_root = os.path.relpath(root, workspace_dir)
-            # 跳过测试目录和公共库目录
-            skip = any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS)
+        for root, _dirs, files in os.walk(scan_dir):
+            rel_root = os.path.relpath(root, workspace_root)
+            # 路径段列表，用于精确匹配
+            parts = rel_root.replace("\\", "/").split("/")
+            # 跳过测试目录、公共测试库目录
+            skip = (
+                any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS)
+                or TEST_LIB_DIR_NAME in parts  # 精确匹配路径段，不匹配 "libuuid" 等
+            )
 
             for f in files:
                 if f.endswith(".h"):

@@ -70,8 +70,10 @@ NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc"
 # 源码遍历时排除的通用目录（read_project / extract_interfaces_structural 共用）
 SOURCE_EXCLUDE_DIRS = {".git", ".github", ".circleci", "build", "vendor", "po", ".deps"}
 
-# 编译时排除的目录/文件模式（docker_manager 用）
-TEST_DIR_EXCLUDE_PATTERNS = ("_test", "lib")
+# 编译时排除的目录/文件模式（docker_manager 用, 匹配路径段而非子串）
+TEST_DIR_EXCLUDE_PATTERNS = ("_test",)
+# 公共测试库目录名（精确匹配路径段）
+TEST_LIB_DIR_NAME = "lib"
 TEST_FILE_PREFIX = "test_"
 
 # ============================================================
