@@ -669,6 +669,10 @@ class ReviewerAgent(BaseAgent):
                     if not i.get("file") and len(filenames) == 1:
                         i["file"] = filenames[0]
                 if issues:
+                    for i in issues:
+                        logger.info(
+                            f"[Reviewer] LLM 发现: {i.get('file', '?')} → {i.get('detail', '?')}"
+                        )
                     with lock:
                         all_issues.extend(issues)
             except Exception as e:
