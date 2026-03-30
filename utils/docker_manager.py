@@ -193,16 +193,26 @@ class DockerManager:
         if source_files:
             logger.info(f"自动发现源文件: {source_files}")
 
-        # 构建批量执行脚本
+        # 构建批量执行脚本并写入文件（避免 bash -c 参数过长导致容器启动失败）
         batch_script = self._build_batch_script(
             test_files, include_flags, source_files, extra_packages,
         )
+        script_path = os.path.join(abs_test_dir, "_caesar_run.sh")
+        with open(script_path, "w", encoding="utf-8") as f:
+            f.write("#!/bin/bash\nset +e\n")
+            f.write(batch_script)
+        os.chmod(script_path, 0o755)
 
-        # 单次容器执行
+        # 单次容器执行（通过脚本文件而非 bash -c 参数）
         logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
         batch_result = self.run_command_in_container(
-            test_dir, batch_script, timeout=TIMEOUT_TEST_EXEC * len(test_files),
+            test_dir, "bash _caesar_run.sh",
+            timeout=TIMEOUT_TEST_EXEC * len(test_files),
         )
+
+        # 清理临时脚本
+        with contextlib.suppress(OSError):
+            os.remove(script_path)
 
         # 解析批量输出
         return self._parse_batch_output(batch_result.stdout + batch_result.stderr, test_files)
@@ -265,7 +275,7 @@ class DockerManager:
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
 
-        return "; ".join(parts)
+        return "\n".join(parts) + "\n"
 
     def _parse_batch_output(self, raw_output: str, test_files: list[dict]) -> list[dict]:
         """解析批量执行的输出，按标记分割每个测试的结果"""
