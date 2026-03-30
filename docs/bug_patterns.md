@@ -39,3 +39,27 @@
 - **案例**：`3b4d11b` 测试函数有 4 种写法（static void/void/内联 main），3 个文件 0 测试点
 - **防范**：prompt 用正例+反例固定格式，Reviewer 用确定性检查强制验证
 - **检视项**：2h
+
+### BP-007: LLM 返回嵌套 JSON 结构
+- **根因**：LLM 在 `{issues: [...]}` 内部再嵌套一层 `{issues: [...]}`，`from_dict` 解析后所有字段为空默认值
+- **案例**：`9bf39e4` 空壳 issue（type=unknown, detail='', file=''）导致 18 轮死循环
+- **防范**：① prompt 加正例+反例约束平坦结构 ② `from_dict` 后过滤 detail+file 都为空的 issue ③ 自动补全 file 字段
+- **检视项**：2h, 2j
+
+### BP-008: 信任 LLM 返回的元数据字段
+- **根因**：LLM 被要求生成 abn 测试但返回 `category: "fun"`，代码用 LLM 的 category 推导文件名
+- **案例**：`95ebb46` 每轮覆写 fun 文件而 abn 永远缺失 → coverage_gap 死循环
+- **防范**：元数据字段（category/interface/id）由调用方强制覆盖，LLM 只负责返回 code_content
+- **检视项**：2h（BP-001 的变体，扩展到所有元数据字段）
+
+### BP-009: 错误类型匹配不完整导致降级失效
+- **根因**：端点降级计数只匹配 "timeout" 关键字，ProxyError/SSLError 不触发降级
+- **案例**：`6f821b3` 代理不通时 5 次重试全打同一个挂掉的端点
+- **防范**：错误分类用关键字列表（timeout/proxy/ssl/remotedisconnected），覆盖所有端点级故障
+- **检视项**：2d
+
+### BP-010: issue 路由错误 — 文件类型与修复动作不匹配
+- **根因**：Reviewer 报 `missing_pair(file=xxx.md)`，Designer 按 file 字段"修复 .md"，但修 .md 无法生成 .c
+- **案例**：`28bef25` 有 .md 无 .c 的 issue 12 轮修不好
+- **防范**：缺代码文件的 issue 应设 interface+category 走重新生成路径，而非设 file 走修复路径
+- **检视项**：2i
