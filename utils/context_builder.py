@@ -58,12 +58,16 @@ def build_interface_context(
     related_apis = _trace_type_dependencies(param_types, all_funcs, public_funcs)
     related_types = _find_related_types(param_types, structural)
 
+    # 4. 头文件 include 指引
+    header_include = _find_header_include(func_name, all_funcs)
+
     return {
         "signature": signature,
         "implementation": implementation,
         "call_examples": call_examples,
         "related_apis": related_apis,
         "related_types": related_types,
+        "header_include": header_include,
     }
 
 
@@ -327,6 +331,13 @@ def format_context_for_prompt(ctx: dict) -> str:
     """将上下文包格式化为 LLM prompt 文本"""
     parts = []
 
+    if ctx.get("header_include"):
+        parts.append(
+            f"## 项目头文件\n"
+            f"测试代码中请使用以下 include 引入被测 API（编译参数已包含 -I 路径）:\n"
+            f"```c\n{ctx['header_include']}\n```"
+        )
+
     if ctx.get("signature"):
         parts.append(f"## 函数签名\n```c\n{ctx['signature']}\n```")
 
@@ -357,3 +368,18 @@ def format_context_for_prompt(ctx: dict) -> str:
         parts.append(f"## 项目中的调用示例\n```c\n{examples}\n```")
 
     return "\n\n".join(parts)
+
+
+def _find_header_include(func_name: str, all_funcs: list[dict]) -> str:
+    """从函数声明所在的头文件推导正确的 #include 指令
+
+    例如 file='include/uuid.h' → '#include "uuid.h"'
+    """
+    for f in all_funcs:
+        if f.get("name") == func_name:
+            header = f.get("file", "")
+            if header.endswith(".h"):
+                # 取文件名（不含目录前缀，因为编译时已有 -I 参数）
+                basename = os.path.basename(header)
+                return f'#include "{basename}"'
+    return ""
