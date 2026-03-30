@@ -389,6 +389,42 @@
 
 ---
 
+## 2026-03-30 收敛修复 + 架构重构
+
+**背景**：pipeline 跑 libuuid 后发现多个死循环/降级失效/Runner 挂掉的 bug，逐一修复后提出「逐接口闭环」架构优化。
+
+### 死循环修复 (`95ebb46`, `28bef25`)
+
+- `designer.py`：`_generate_one` 强制覆盖 LLM 返回的 category/interface，防止 LLM 返回 `fun` 导致 abn 文件名永远缺失
+- `reviewer.py`：`missing_pair` issue 改为设 `interface`+`category` 而非 `file`，走重新生成路径而非「修复 .md」
+
+### 端点降级修复 (`6f821b3`)
+
+- `llm_client.py`：错误分类扩展到 ProxyError/SSLError/RemoteDisconnected，不再只识别 `timeout`
+
+### Docker 批量执行修复 (`e0be185`)
+
+- `docker_manager.py`：批量脚本写入 `_caesar_run.sh` 文件而非 `bash -c` 参数，解决 ARG_MAX 限制
+- 命令分隔从 `; ` 改为换行符
+
+### Knowledge 去重优化 (`91d6015`)
+
+- `knowledge.py`：`merge_knowledge` 检测同一 lesson 跨 ≥3 个 API 后合并为通用条目（`api=""`），8 条 → 1 条
+
+### Bug 模式库 (`cec0139`)
+
+- `docs/bug_patterns.md`：新增 BP-007~010（嵌套 JSON、元数据信任、错误类型匹配、issue 路由）
+
+### 逐接口闭环架构（worktree `feat/per-interface-loop`）
+
+- **新增** `orchestrator._process_one_interface()`：单接口 Designer→AutoFix→Reviewer→Runner 闭环，最多 3 轮修复
+- **新增** `designer.generate_interface()`：逐接口生成 fun+abn，每次重新加载 knowledge
+- **新增** `reviewer.review_interface()`：单接口审查 + 内部方法加 `target_files` 过滤
+- `orchestrator.run()`：从「全量批处理轮次」改为「逐接口串行 + 全量 Runner 验证」
+- 核心收益：knowledge 在轮内流动，系统性问题第 1 个接口就发现
+
+---
+
 ## 设计决策备忘
 
 
@@ -412,3 +448,6 @@
 18. **LLM 输出防御性解析**：`from_dict` 后过滤 detail+file 都为空的空壳 issue；prompt 用正例+反例约束输出格式
 19. **修复轮跳过 LLM 审查**：只有第 1 轮全量生成后执行 LLM 语义审查，修复轮仅依赖确定性检查（数据支撑: 20 轮日志 LLM 在修复轮找到的真问题为 0）
 20. **按接口配对审查**：同接口的 fun+abn 用例合并为一次 LLM 调用，附带检测重复测试逻辑
+21. **逐接口闭环**：每个接口独立走 design→review→run→fix 闭环，knowledge 串行传播；全量 Runner 最后做一次交叉验证
+22. **Docker 脚本文件执行**：批量命令写入 .sh 文件执行，不通过 bash -c 参数传递，避免 ARG_MAX 限制
+23. **Knowledge 自动升级**：同一 lesson 跨 ≥3 个 API 时升级为通用条目，节省 prompt 上下文
