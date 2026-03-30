@@ -575,5 +575,6 @@ class DesignerAgent(BaseAgent):
                 })
 
         if written:
-            logger.info(f"[Designer] 写入 {len(written)} 个文件到 {output_dir}")
+            names = ", ".join(w["filename"] for w in written)
+            logger.info(f"[Designer] 写入 {len(written)} 个文件: {names}")
         return written

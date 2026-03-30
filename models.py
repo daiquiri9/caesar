@@ -148,6 +148,7 @@ class TestResult:
     exit_code: int = -1
     stdout: str = ""
     stderr: str = ""
+    duration: float = 0.0              # 执行耗时（秒）
 
     @classmethod
     def from_dict(cls, d: dict) -> TestResult:
@@ -159,6 +160,7 @@ class TestResult:
             exit_code=d.get("exit_code", -1),
             stdout=d.get("stdout", ""),
             stderr=d.get("stderr", ""),
+            duration=d.get("duration", 0.0),
         )
 
     @property
