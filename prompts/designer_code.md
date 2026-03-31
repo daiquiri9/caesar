@@ -80,7 +80,7 @@ int main(void) {
     TEST_START("test_xxx.001");
     test_null_input();
     test_empty_string();
-    return TEST_END();
+    TEST_END();
 }
 ```
 
@@ -94,7 +94,7 @@ int main(void) {
     /* Test 2: ... */
     some_api();
     TEST_ASSERT(...);
-    return TEST_END();
+    TEST_END();
 }
 ```
 
@@ -126,13 +126,16 @@ int main(void) {
 
 ### 7. Common error patterns (FORBIDDEN — these waste pipeline cycles)
 
-#### 7a. TEST_END() return value MUST be returned from main
+#### 7a. TEST_END() already contains return — do NOT add return before it
 ```c
-// ❌ WRONG: return 0 ignores test failures — test always reports PASS
+// ❌ WRONG: return TEST_END() — macro already has return, double return is a compile error
+int main() { TEST_START("x"); ...; return TEST_END(); }
+
+// ❌ WRONG: return 0 ignores test failures
 int main() { TEST_START("x"); ...; TEST_END(); return 0; }
 
-// ✅ CORRECT: propagate test result
-int main() { TEST_START("x"); ...; return TEST_END(); }
+// ✅ CORRECT: TEST_END() handles return internally
+int main() { TEST_START("x"); ...; TEST_END(); }
 ```
 
 #### 7b. NULL parameter to C library functions causes SIGSEGV, not an error code
@@ -190,9 +193,9 @@ signal(SIGSEGV, handler);
 #### 7h. Always check fork()/waitpid() return values
 ```c
 pid_t pid = fork();
-if (pid < 0) { TEST_ASSERT(0, "fork failed"); return TEST_END(); }
+if (pid < 0) { TEST_ASSERT(0, "fork failed"); TEST_END(); }
 if (pid == 0) { ...; _exit(0); }
-if (waitpid(pid, &status, 0) < 0) { TEST_ASSERT(0, "waitpid failed"); return TEST_END(); }
+if (waitpid(pid, &status, 0) < 0) { TEST_ASSERT(0, "waitpid failed"); TEST_END(); }
 ```
 
 #### 7i. Only use macros defined in lib_test.h: TEST_ASSERT, TEST_START, TEST_END

@@ -21,7 +21,7 @@ PATTERN_RESOURCE_LEAK = "resource_leak"
 PATTERN_API_MISUSE = "api_misuse"
 PATTERN_ASSERTION_LOGIC = "assertion_logic"
 PATTERN_COMPILE_ERROR = "compile_error"
-PATTERN_FRAMEWORK_MISUSE = "framework_misuse"
+
 
 # 从 runner/reviewer 输出中提取模式的确定性规则
 _EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
@@ -38,15 +38,6 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
     (re.compile(r"implicit declaration|undeclared identifier", re.I),
      PATTERN_COMPILE_ERROR,
      "缺少头文件或 API 不存在，只使用接口清单中列出的函数"),
-    (re.compile(r"TEST_ASSERT_EQ|TEST_ASSERT_NEQ|TEST_ASSERT_NOT_NULL|TEST_ASSERT_NULL|TEST_ASSERT_STR", re.I),
-     PATTERN_FRAMEWORK_MISUSE,
-     "只能使用 TEST_ASSERT(cond, msg)，不存在 TEST_ASSERT_EQ 等变体"),
-    (re.compile(r"redefinition of ['\"]?TEST_|macro .TEST_ .redefined", re.I),
-     PATTERN_FRAMEWORK_MISUSE,
-     "禁止重定义 TEST_ASSERT/TEST_START/TEST_END 宏，必须用 #include lib_test.h"),
-    (re.compile(r"return 0.*TEST_END|TEST_END.*return 0", re.I),
-     PATTERN_ASSERTION_LOGIC,
-     "main() 必须 return TEST_END()，不能在 TEST_END() 后 return 0"),
     (re.compile(r"TEST_ASSERT\s*\(\s*1\s*,", re.I),
      PATTERN_ASSERTION_LOGIC,
      "TEST_ASSERT(1, ...) 永远通过，是无效断言"),

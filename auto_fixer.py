@@ -5,7 +5,7 @@
 
 修复规则:
   1. SIGSEGC → SIGSEGV (typo)
-  2. TEST_END(); return 0; → return TEST_END();
+  2. return TEST_END(); → TEST_END(); (宏内已有 return)
   3. exit() → _exit() in fork child
   4. TEST_ASSERT_EQ(a, b) → TEST_ASSERT((a) == (b), "a == b")
   5. TEST_ASSERT_NEQ(a, b) → TEST_ASSERT((a) != (b), "a != b")
@@ -60,10 +60,17 @@ def fix_c_file(content: str) -> str:
     # 1. SIGSEGC → SIGSEGV (typo)
     content = content.replace("SIGSEGC", "SIGSEGV")
 
-    # 2. TEST_END(); return 0; → return TEST_END();
+    # 2. TEST_END() 宏内部已有 return，外面不能再套 return
+    #    修正: return TEST_END(); → TEST_END();
+    #    修正: TEST_END(); return 0; → TEST_END();
+    content = re.sub(
+        r'return\s+TEST_END\(\)\s*;',
+        r'TEST_END();',
+        content,
+    )
     content = re.sub(
         r'TEST_END\(\)\s*;\s*\n(\s*)return\s+0\s*;',
-        r'return TEST_END();',
+        r'TEST_END();',
         content,
     )
 
