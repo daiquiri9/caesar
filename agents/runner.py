@@ -102,7 +102,13 @@ class RunnerAgent(BaseAgent):
         extra_deps = self._analyze_dependencies(test_dir, test_files)
         all_deps.update(extra_deps)
 
-        self._extra_packages = [p for p in all_deps if p and p not in DOCKER_BASE_PACKAGES]
+        # 过滤：去除基础镜像已有的 + Debian 风格包名（LLM 常混淆发行版）
+        self._extra_packages = [
+            p for p in all_deps
+            if p and p not in DOCKER_BASE_PACKAGES
+            and not p.endswith("-dev")  # Debian: libfoo-dev → openEuler: libfoo-devel
+            and ":" not in p            # 排除 apt 格式 lib:amd64
+        ]
 
         if self._extra_packages:
             logger.info(f"[Runner] 容器运行时将安装: {self._extra_packages}")

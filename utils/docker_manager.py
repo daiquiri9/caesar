@@ -22,6 +22,11 @@ from constants import (
 
 logger = logging.getLogger(__name__)
 
+# openEuler 的 metalink 服务（mirrors.openeuler.org）可能不通，
+# 导致 yum 无限等待。运行时先禁用 metalink，让 yum 直连 baseurl。
+_YUM_FIX_METALINK = "sed -i '/^metalink=/d' /etc/yum.repos.d/*.repo"
+_YUM_INSTALL_CMD = f"{_YUM_FIX_METALINK} && yum install -y --skip-broken --setopt=timeout=60"
+
 
 class RunResult:
     """测试执行结果"""
@@ -130,7 +135,7 @@ class DockerManager:
         # 如需额外依赖，在命令前追加 yum install
         if extra_packages:
             pkg_str = " ".join(extra_packages)
-            command = f"yum install -y {pkg_str} > /dev/null 2>&1; {command}"
+            command = f"{_YUM_INSTALL_CMD} {pkg_str} > /dev/null 2>&1; {command}"
 
         docker_cmd = [
             "docker", "run", "--rm",
@@ -217,9 +222,11 @@ class DockerManager:
 
         # 单次容器执行（通过脚本文件而非 bash -c 参数）
         logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
+        # yum install 需要额外时间（下载 repodata + RPM），给 120s 预算
+        yum_budget = 120 if extra_packages else 0
         batch_result = self.run_command_in_container(
             test_dir, "bash _caesar_run.sh",
-            timeout=TIMEOUT_TEST_EXEC * len(test_files),
+            timeout=TIMEOUT_TEST_EXEC * len(test_files) + yum_budget,
         )
 
         # 清理临时脚本
@@ -261,7 +268,7 @@ class DockerManager:
         # 安装额外依赖（仅 1 次）
         if extra_packages:
             pkg_str = " ".join(extra_packages)
-            parts.append(f"yum install -y {pkg_str} > /dev/null 2>&1")
+            parts.append(f"{_YUM_INSTALL_CMD} {pkg_str} > /dev/null 2>&1")
 
         # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
         lib_name = "_caesar_project.a"
