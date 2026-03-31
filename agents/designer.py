@@ -41,7 +41,12 @@ class DesignerAgent(BaseAgent):
         self.concurrency = max(1, concurrency)
         # 两阶段各自的 system prompt
         self._text_prompt = self._load_prompt("designer_text.md")
-        self._code_prompt = self._load_prompt("designer_code.md")
+        raw_code_prompt = self._load_prompt("designer_code.md")
+        # 从 rules.py 生成禁止模式段落（单源）
+        from rules import generate_forbidden_patterns
+        self._code_prompt = raw_code_prompt.replace(
+            "{{FIX_RULES}}", generate_forbidden_patterns()
+        )
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
 

@@ -1,18 +1,7 @@
 """确定性自动修复模块
 
 在 Reviewer 审查之前运行，对 C 测试文件应用无歧义的文本替换修复。
-修复后 Reviewer 不再重复检测这些模式，实现检测与修复零冗余。
-
-修复规则:
-  1. SIGSEGC → SIGSEGV (typo)
-  2. return TEST_END(); → TEST_END(); (宏内已有 return)
-  3. exit() → _exit() in fork child
-  4. TEST_ASSERT_EQ(a, b) → TEST_ASSERT((a) == (b), "a == b")
-  5. TEST_ASSERT_NEQ(a, b) → TEST_ASSERT((a) != (b), "a != b")
-  6. TEST_ASSERT_NOT_NULL(x) → TEST_ASSERT((x) != NULL, "x != NULL")
-  7. 缺 lib_test.h → 删除自定义宏 + 插入 #include
-  8. 禁用框架 #include → 删除该行
-  9. POSIX 标准头文件自动补全（根据函数/类型使用推断）
+规则定义在 rules.py（单源），本模块只负责执行。
 """
 
 import logging
@@ -20,6 +9,7 @@ import os
 import re
 
 from constants import FORBIDDEN_TEST_FRAMEWORKS, TEST_LIB_C_INCLUDE
+from rules import FIX_RULES
 
 logger = logging.getLogger(__name__)
 
@@ -57,42 +47,34 @@ def fix_c_file(content: str) -> str:
     # 0. 清除控制字符（LLM 输出偶尔夹带 SOH/STX 等不可见字符）
     content = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', content)
 
-    # 1. SIGSEGC → SIGSEGV (typo)
-    content = content.replace("SIGSEGC", "SIGSEGV")
+    # ── 从 rules.py 读取的简单 regex 规则 ──
+    for rule in FIX_RULES:
+        if rule.auto_fix is None:
+            continue
+        for pattern, replacement in rule.auto_fix:
+            content = re.sub(pattern, replacement, content)
 
-    # 2. TEST_END() 宏内部已有 return，外面不能再套 return
-    #    修正: return TEST_END(); → TEST_END();
-    #    修正: TEST_END(); return 0; → TEST_END();
-    content = re.sub(
-        r'return\s+TEST_END\(\)\s*;',
-        r'TEST_END();',
-        content,
-    )
-    content = re.sub(
-        r'TEST_END\(\)\s*;\s*\n(\s*)return\s+0\s*;',
-        r'TEST_END();',
-        content,
-    )
+    # ── 需要上下文/回调的复杂规则 ──
 
-    # 3. exit() → _exit() in fork child (只在有 fork 的文件中)
+    # exit() → _exit() in fork child (只在有 fork 的文件中)
     if 'fork()' in content and '_exit' not in content:
         content = re.sub(r'\bexit\s*\(', '_exit(', content)
 
-    # 4. TEST_ASSERT_EQ(a, b) → TEST_ASSERT((a) == (b), "a == b")
+    # TEST_ASSERT_EQ(a, b) → TEST_ASSERT((a) == (b), "a == b")
     content = re.sub(
         r'TEST_ASSERT_EQ\s*\(([^)]+)\)',
         _rewrite_assert_eq,
         content,
     )
 
-    # 5. TEST_ASSERT_NEQ(a, b) → TEST_ASSERT((a) != (b), "a != b")
+    # TEST_ASSERT_NEQ(a, b) → TEST_ASSERT((a) != (b), "a != b")
     content = re.sub(
         r'TEST_ASSERT_NEQ\s*\(([^)]+)\)',
         _rewrite_assert_neq,
         content,
     )
 
-    # 6. TEST_ASSERT_NOT_NULL(x) → TEST_ASSERT((x) != NULL, "x != NULL")
+    # TEST_ASSERT_NOT_NULL(x) → TEST_ASSERT((x) != NULL, "x != NULL")
     content = re.sub(
         r'TEST_ASSERT_NOT_NULL\s*\(([^)]+)\)',
         _rewrite_assert_not_null,
