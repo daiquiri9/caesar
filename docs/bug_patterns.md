@@ -11,9 +11,10 @@
 - **检视项**：2h
 
 ### BP-002: from_dict 静默丢弃字段
-- **根因**：dataclass 新增字段但 from_dict 未同步更新
+- **根因**：dataclass 和上游数据源的字段定义不同步
 - **案例**：`1247788` ReviewIssue 缺少 interface/suggestion 字段导致数据管道断裂
-- **防范**：`_warn_dropped_fields()` 检测未知字段 + 契约测试覆盖所有 dataclass
+- **案例**：`c305e97` Analyzer prompt 要求 LLM 返回 type/details/test_priority，但 InterfaceInfo 不消费这些字段（方向相反：prompt 多了而非 dataclass 缺了）
+- **防范**：① `_warn_dropped_fields()` 检测未知字段 ② 契约测试覆盖所有 dataclass ③ prompt JSON schema 从 dataclass 自动生成（`schema_example`），消除双重维护
 - **检视项**：2a
 
 ### BP-003: 推测性 LLM 意见导致死循环
@@ -81,3 +82,9 @@
 - **案例**：`d9b4ce6` + `a790fc8` 扫描了整个 workspace，把 sudo 项目的源文件混入 libuuid 的编译
 - **防范**：调用方已知的信息显式传参（`project_path`），不在被调方做启发式推断
 - **检视项**：2a（BP-005 的变体：fallback 扩大了作用域）
+
+### BP-014: LLM 输出含不可见控制字符
+- **根因**：LLM 偶尔在代码中输出 SOH（U+0001）等 C0 控制字符，粘在 `#include` 前面导致整行变成裸字符串
+- **案例**：`5c08c6e` `#include "../lib/lib_test.h"` 前有 SOH 字符 → 编译报 `expected identifier`，clang-tidy/fixit 无法修复
+- **防范**：auto_fixer 规则 0 用正则清除所有 C0 控制字符（保留 TAB/LF/CR）
+- **检视项**：2h
