@@ -29,26 +29,9 @@ If a public API function (e.g. `obmm_export()`) wraps a lower-level mechanism (e
 
 You MUST return a valid JSON object with this structure:
 
-```json
-{
-  "project": "project_name",
-  "description": "Brief project description",
-  "interfaces": [
-    {
-      "name": "function_name or CLI command",
-      "file": "relative/path/to/header.h",
-      "description": "What this interface does",
-      "return_type": "int",
-      "params": [
-        {"name": "arg1", "type": "int"},
-        {"name": "arg2", "type": "const char *"}
-      ]
-    }
-  ]
-}
-```
+{{INTERFACE_SCHEMA}}
 
-**IMPORTANT**: Each interface object must have EXACTLY these fields: `name`, `file`, `description`, `return_type`, `params`. Do NOT add extra fields like `type`, `details`, `source_file`, or `test_priority`.
+**IMPORTANT**: Each interface object must have EXACTLY the fields shown above. Do NOT add extra fields.
 
 ## Rules
 

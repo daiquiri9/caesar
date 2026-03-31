@@ -38,6 +38,40 @@ def _warn_dropped_fields(cls: type, d: dict) -> None:
 
 
 # ============================================================
+# Schema 生成（prompt 的唯一信源）
+# ============================================================
+
+# 类型 → 占位示例值
+_TYPE_EXAMPLES: dict[str, object] = {
+    "str": "example",
+    "int": 0,
+    "float": 0.0,
+    "bool": False,
+}
+
+
+def schema_example(cls: type) -> dict:
+    """从 dataclass 定义生成 JSON 示例 dict（供 prompt 注入）
+
+    字段值用类型推断的占位值填充，list[dict] 生成 [{}] 占位。
+    """
+    import dataclasses
+
+    example: dict = {}
+    for f in dc_fields(cls):
+        type_str = str(f.type).replace("typing.", "")
+        if "list" in type_str.lower():
+            example[f.name] = [{}]
+        elif type_str in _TYPE_EXAMPLES:
+            example[f.name] = _TYPE_EXAMPLES[type_str]
+        elif f.default is not dataclasses.MISSING:
+            example[f.name] = f.default
+        else:
+            example[f.name] = "example"
+    return example
+
+
+# ============================================================
 # 接口分析结果 (Analyzer → Orchestrator → Designer/Reviewer)
 # ============================================================
 @dataclass

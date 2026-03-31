@@ -102,40 +102,22 @@ def test_parse_batch_output_fields_subset_of_testresult():
         f"请在 TestResult dataclass 中添加这些字段"
     )
 
-def test_analyzer_prompt_schema_matches_interfaceinfo():
-    """Analyzer prompt 的 JSON schema 字段必须与 InterfaceInfo dataclass 一致
+def test_schema_example_matches_dataclass():
+    """schema_example() 输出的字段必须与 dataclass 定义完全一致
 
-    防止 prompt 要求 LLM 返回 type/details/test_priority 等字段，
-    但 InterfaceInfo 不消费，导致 _warn_dropped_fields 告警。
+    schema_example 是 prompt schema 的唯一信源，
+    如果它和 dataclass 不一致，LLM 收到的 schema 就是错的。
     """
-    import json
-    import re
+    from models import InterfaceInfo, ReviewIssue, TestResult, schema_example
 
-    with open("prompts/analyzer.md", encoding="utf-8") as f:
-        content = f.read()
-
-    # 提取 JSON 代码块
-    m = re.search(r"```json\s*\n(.+?)\n```", content, re.DOTALL)
-    assert m, "analyzer.md 中未找到 JSON schema"
-    schema = json.loads(m.group(1))
-
-    # 取 interfaces[0] 的字段
-    prompt_fields = set(schema["interfaces"][0].keys())
-    dataclass_fields = {f.name for f in dc_fields(InterfaceInfo)}
-
-    # prompt 字段必须是 dataclass 的子集（不能多）
-    extra_in_prompt = prompt_fields - dataclass_fields
-    assert not extra_in_prompt, (
-        f"Analyzer prompt 要求了 InterfaceInfo 未定义的字段: {extra_in_prompt}，"
-        f"请同步 prompt schema 或 dataclass"
-    )
-
-    # dataclass 字段必须是 prompt 的子集（不能少）
-    missing_in_prompt = dataclass_fields - prompt_fields
-    assert not missing_in_prompt, (
-        f"InterfaceInfo 定义了但 prompt 未要求的字段: {missing_in_prompt}，"
-        f"LLM 不会返回这些字段"
-    )
+    for cls in [InterfaceInfo, ReviewIssue, TestResult]:
+        example = schema_example(cls)
+        example_keys = set(example.keys())
+        dataclass_keys = {f.name for f in dc_fields(cls)}
+        assert example_keys == dataclass_keys, (
+            f"{cls.__name__}: schema_example 字段 {example_keys} "
+            f"与 dataclass 定义 {dataclass_keys} 不匹配"
+        )
 
 
 if __name__ == "__main__":

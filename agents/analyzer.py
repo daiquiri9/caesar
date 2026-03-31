@@ -11,7 +11,7 @@ import os
 from agents.base import BaseAgent
 from constants import LLM_MAX_SOURCE_FILES, LLM_MAX_TOTAL_CHARS
 from llm_client import LLMClient
-from models import InterfaceCatalog
+from models import InterfaceCatalog, InterfaceInfo, schema_example
 from utils.source_reader import (
     extract_interfaces_structural,
     get_project_summary,
@@ -26,7 +26,17 @@ class AnalyzerAgent(BaseAgent):
 
     def __init__(self, llm: LLMClient, prompts_dir: str):
         super().__init__(llm, prompts_dir)
-        self._system_prompt = self._load_prompt("analyzer.md")
+        raw_prompt = self._load_prompt("analyzer.md")
+        # 从 dataclass 生成 JSON schema（唯一信源）
+        iface_example = schema_example(InterfaceInfo)
+        schema_json = json.dumps(
+            {"project": "project_name", "description": "Brief project description",
+             "interfaces": [iface_example]},
+            indent=2, ensure_ascii=False,
+        )
+        self._system_prompt = raw_prompt.replace(
+            "{{INTERFACE_SCHEMA}}", f"```json\n{schema_json}\n```"
+        )
 
     def run(self, project_path: str, output_dir: str) -> dict:
         """执行接口分析
