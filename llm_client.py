@@ -223,6 +223,8 @@ class LLMClient:
                 else:
                     raise RuntimeError(f"LLM 响应解析在 {self.max_retries} 次重试后仍然失败: {e}") from e
 
+        raise RuntimeError("LLM chat: 重试循环意外结束")  # unreachable guard
+
     def chat_json(self, messages: list[dict], **kwargs) -> dict:
         """发送消息并期望 JSON 格式回复
 

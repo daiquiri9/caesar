@@ -437,7 +437,7 @@ def extract_interfaces_structural(project_path: str) -> dict:
     for root, dirs, filenames in os.walk(project_path):
         dirs[:] = [
             d for d in dirs
-            if d not in {".git", ".github", ".circleci", "build", "vendor", "po", ".deps"}
+            if d not in SOURCE_EXCLUDE_DIRS
         ]
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()

@@ -401,27 +401,6 @@ class Orchestrator:
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp_path, self.state_file)
 
-    def _save_checkpoint(
-        self,
-        phase: str,
-        interfaces: dict,
-        round_num: int,
-        test_files: list,
-        feedback: list | None = None,
-        **extra,
-    ):
-        """保存检查点状态（封装重复的 _save_state 参数模式）"""
-        state = {
-            "interfaces": interfaces,
-            "current_round": round_num,
-            "test_files": test_files,
-            "phase": phase,
-        }
-        if feedback is not None:
-            state["feedback"] = feedback
-        state.update(extra)
-        self._save_state(state)
-
     def _load_structural(self) -> dict:
         """加载 tree-sitter 结构化分析数据（供 context_builder 精准上下文注入）"""
         structural_path = os.path.join(self.output_dir, "structural_analysis.json")

@@ -462,6 +462,14 @@ class DesignerAgent(BaseAgent):
             try:
                 result = self.llm.chat_json(messages)
                 test_cases = result.get("test_cases", [])
+                # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
+                orig_iface = self._extract_interface_from_filename(filename)
+                orig_cat = self._extract_category_from_filename(filename)
+                for tc in test_cases:
+                    if orig_iface:
+                        tc["interface"] = orig_iface
+                    if orig_cat:
+                        tc["category"] = orig_cat
                 written = self._write_test_files(test_cases, output_dir)
                 with all_written_lock:
                     all_written.extend(written)
@@ -532,7 +540,7 @@ class DesignerAgent(BaseAgent):
             写入的文件信息列表
         """
         written = []
-        counters = {k: 0 for k in TEST_CATEGORY_KEYS}
+        counters: dict[str, int] = {k: 0 for k in TEST_CATEGORY_KEYS}
 
         for tc in test_cases:
             tc_id = tc.get("id", "")
@@ -578,3 +586,35 @@ class DesignerAgent(BaseAgent):
             names = ", ".join(w["filename"] for w in written)
             logger.info(f"[Designer] 写入 {len(written)} 个文件: {names}")
         return written
+
+    @staticmethod
+    def _extract_interface_from_filename(filename: str) -> str:
+        """从测试文件名提取目标接口名
+
+        test_cap_set_flag_fun.001.c → cap_set_flag
+        """
+        import re
+        base = filename
+        for ext in (".c", ".sh", ".md"):
+            if base.endswith(ext):
+                base = base[:-len(ext)]
+        base = re.sub(r'\.\d+$', '', base)
+        for cat in TEST_CATEGORY_KEYS:
+            if base.endswith(f"_{cat}"):
+                base = base[:-len(cat) - 1]
+                break
+        if base.startswith("test_"):
+            base = base[5:]
+        return base
+
+    @staticmethod
+    def _extract_category_from_filename(filename: str) -> str:
+        """从测试文件名提取 category
+
+        test_cap_init_fun.001.c → fun
+        """
+        for cat in TEST_CATEGORY_KEYS:
+            if f"_{cat}." in filename or filename.endswith(f"_{cat}"):
+                return cat
+        return ""
+

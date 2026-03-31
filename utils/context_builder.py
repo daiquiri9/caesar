@@ -9,6 +9,8 @@ import logging
 import os
 import re
 
+from constants import SOURCE_EXCLUDE_DIRS
+
 logger = logging.getLogger(__name__)
 
 # 析构器名称关键词
@@ -144,7 +146,7 @@ def _find_call_examples(func_name: str, project_path: str) -> list[str]:
     examples = []
 
     for root, dirs, filenames in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d not in {".git", "build", "vendor", ".deps"}]
+        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
         for fname in filenames:
             if not fname.endswith(".c"):
                 continue

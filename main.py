@@ -112,6 +112,7 @@ def main():
         crash_fd.close()
         sys.exit(2)
 
+    crash_fd.close()
     sys.exit(0 if success else 1)
 
 

@@ -358,10 +358,14 @@ class DockerManager:
             phase = "run"
             if file_type == "c" and exit_code != 0:
                 # 如果输出中有典型编译错误特征，标记为 compile 阶段
-                if "error:" in test_output and ("undefined reference" in test_output
-                        or "undeclared" in test_output
-                        or "expected" in test_output
-                        or "implicit declaration" in test_output):
+                compile_keywords = (
+                    "undefined reference", "undeclared", "expected",
+                    "implicit declaration", "redefinition",
+                    "conflicting types", "no such file", "cannot find",
+                )
+                if "error:" in test_output and any(
+                    kw in test_output for kw in compile_keywords
+                ):
                     phase = "compile"
 
             results.append({
@@ -395,7 +399,7 @@ class DockerManager:
             parts = rel_root.replace("\\", "/").split("/")
             # 跳过测试目录、公共测试库目录
             skip = (
-                any(pat in rel_root for pat in TEST_DIR_EXCLUDE_PATTERNS)
+                any(p.endswith(pat) for p in parts for pat in TEST_DIR_EXCLUDE_PATTERNS)
                 or TEST_LIB_DIR_NAME in parts  # 精确匹配路径段，不匹配 "libuuid" 等
             )
 
