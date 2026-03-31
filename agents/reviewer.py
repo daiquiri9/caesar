@@ -24,7 +24,7 @@ from constants import (
 )
 from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
-from models import ReviewIssue, ReviewReport
+from models import ReviewIssue, ReviewReport, schema_example
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,13 @@ class ReviewerAgent(BaseAgent):
 
     def __init__(self, llm: LLMClient, prompts_dir: str):
         super().__init__(llm, prompts_dir)
-        self._code_prompt = self._load_prompt("reviewer_code.md")
+        raw_prompt = self._load_prompt("reviewer_code.md")
+        # 从 dataclass 生成 JSON schema（唯一信源）
+        issue_example = schema_example(ReviewIssue)
+        schema_json = json.dumps({"issues": [issue_example]}, indent=2, ensure_ascii=False)
+        self._code_prompt = raw_prompt.replace(
+            "{{REVIEW_ISSUE_SCHEMA}}", f"```json\n{schema_json}\n```"
+        )
 
     def run(self, interfaces: dict, test_dir: str, is_first_round: bool = True) -> dict:
         """执行审查

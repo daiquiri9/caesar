@@ -31,17 +31,8 @@ You MUST only report issues that are **100% certain defects** — problems where
 
 Return a **flat** JSON object. Each issue must be a direct element of the `issues` array — **NO nesting**.
 
-```json
-{
-  "issues": [
-    {
-      "file": "test_xxx.c",
-      "type": "logic_error | resource_leak | crash",
-      "detail": "WHAT is wrong and WHY it will definitely fail"
-    }
-  ]
-}
-```
+{{REVIEW_ISSUE_SCHEMA}}
+
 
 ⚠️ WRONG (nested — DO NOT do this):
 ```json
