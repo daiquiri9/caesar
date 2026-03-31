@@ -467,6 +467,33 @@
 
 ---
 
+## 2026-03-31 Schema 唯一信源 — 消除 prompt↔dataclass drift
+
+**背景**：LLM prompt 中手写的 JSON schema 和 Python dataclass 定义是两份维护，多次出现改了一边忘了另一边导致 `_warn_dropped_fields` 告警（如 `InterfaceInfo` 缺 `type/details/source_file/test_priority`，`ReviewIssue` 缺 `interface/suggestion`）。
+
+### 告警去重 (`851f55c`)
+
+- `models.py`：`_warn_dropped_fields` 加 `_warned_fields` 集合去重，同类 (class, fields) 只报一次
+
+### Prompt schema 对齐 (`c305e97`)
+
+- `prompts/analyzer.md`：JSON schema 字段从 `type/details/source_file/test_priority` 改为 `name/file/params/return_type/description`，与 `InterfaceInfo` 一致
+
+### Schema 自动生成 (`a8ce4b0`)
+
+- **新增** `models.schema_example(cls)`：从 dataclass 字段定义自动生成 JSON 示例 dict（唯一信源）
+- `prompts/analyzer.md`：手写 JSON 改为 `{{INTERFACE_SCHEMA}}` 占位符
+- `agents/analyzer.py`：`__init__` 加载 prompt 时注入 `schema_example(InterfaceInfo)`
+- `tests/test_models.py`：原 prompt 解析测试改为 `test_schema_example_matches_dataclass`，验证 3 个 dataclass 的 `schema_example` 输出
+
+### Reviewer schema 统一
+
+- `prompts/reviewer_code.md`：手写 JSON 改为 `{{REVIEW_ISSUE_SCHEMA}}` 占位符
+- `agents/reviewer.py`：`__init__` 注入 `schema_example(ReviewIssue)`
+- `designer_code.md` 无需改动（`test_cases` 字段不走 `from_dict`）
+
+---
+
 ## 设计决策备忘
 
 
@@ -497,3 +524,4 @@
 25. **静态库预编译**：项目源文件编译一次为 `.a`，每个测试只链接，避免重复编译和超时
 26. **头文件 include 注入**：context_builder 从 structural data 提取头文件名注入 prompt，LLM 不再猜系统路径
 27. **双向契约测试**：不仅测 dataclass→from_dict（正向），也测 producer→dataclass（反向），两个方向都有覆盖
+28. **Schema 唯一信源**：prompt JSON 示例从 `schema_example(cls)` 自动生成，不手写；dataclass 是唯一定义点，改了自动同步
