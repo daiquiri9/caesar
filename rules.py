@@ -99,6 +99,18 @@ FIX_RULES: list[FixRule] = [
             (r'#include\s*"uuid/uuid\.h"', '#include "uuid.h"'),
         ],
     ),
+    FixRule(
+        id="fix-bare-header",
+        wrong='"../lib/lib_test.h"\n<stdlib.h>',
+        right='#include "../lib/lib_test.h"\n#include <stdlib.h>',
+        reason="头文件引用必须有 #include 前缀，不能只写裸字符串/尖括号",
+        auto_fix=[
+            # 行首裸 <foo.h> → #include <foo.h>
+            (r'^(?!#include\b)(<[a-zA-Z_/]+\.h>)\s*$', r'#include \1'),
+            # 行首裸 "foo.h" → #include "foo.h"
+            (r'^(?!#include\b)("[\w./_-]+\.h")\s*$', r'#include \1'),
+        ],
+    ),
 ]
 
 
