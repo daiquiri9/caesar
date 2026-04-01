@@ -154,9 +154,18 @@ class Orchestrator:
             logger.info(f"[{idx}/{total}] 接口: {iface_name}")
             logger.info("=" * 40)
 
+            # 从 state 中提取该接口的已有 feedback（全量验证失败时保存的）
+            saved_feedback = [
+                f for f in state.get("feedback", [])
+                if f.get("file", f.get("filename", "")).startswith(
+                    f"test_{sanitize_name(iface_name)}_"
+                )
+            ]
+
             passed = self._process_one_interface(
                 project_name, iface, interfaces, structural,
                 all_test_files, completed, idx, total,
+                prior_feedback=saved_feedback,
             )
 
             if passed:
@@ -275,28 +284,51 @@ class Orchestrator:
         completed: set[str],
         idx: int,
         total: int,
+        prior_feedback: list[dict] | None = None,
     ) -> bool:
         """处理单个接口的完整闭环: 生成 → 审查 → 执行 → 修复
+
+        Args:
+            prior_feedback: 全量验证失败时保存的错误反馈。
+                有值时跳过初次生成，直接走修复循环。
 
         Returns:
             该接口是否通过
         """
         iface_name = interface.get("name", "unknown")
+        safe_name = sanitize_name(iface_name)
 
-        # --- 1. Designer: 生成 fun+abn ---
-        try:
-            test_files = self.designer.generate_interface(
-                project_name, interface, self.output_dir,
+        # 检测已有测试文件
+        existing_files = [
+            tf for tf in all_test_files
+            if tf["filename"].startswith(f"test_{safe_name}_")
+        ]
+
+        if existing_files and prior_feedback:
+            # 已有文件 + 全量验证失败反馈 → 跳过生成，直接修复
+            logger.info(
+                f"检测到 {len(existing_files)} 个已有文件 + "
+                f"{len(prior_feedback)} 条反馈，跳过生成直接修复"
+            )
+            fix_files = self.designer.run(
+                interfaces, self.output_dir, feedback=prior_feedback,
                 structural=structural, project_path=self.project_path,
             )
-        except Exception as e:
-            logger.error(f"Designer 异常 ({iface_name}): {e}")
-            return False
+            self._merge_test_files(all_test_files, fix_files)
+            auto_fix_test_dir(self.output_dir)
+        else:
+            # 首次生成
+            try:
+                test_files = self.designer.generate_interface(
+                    project_name, interface, self.output_dir,
+                    structural=structural, project_path=self.project_path,
+                )
+            except Exception as e:
+                logger.error(f"Designer 异常 ({iface_name}): {e}")
+                return False
+            self._merge_test_files(all_test_files, test_files)
 
-        # 合并到全局列表
-        self._merge_test_files(all_test_files, test_files)
-
-        # --- 2. AutoFix ---
+        # --- AutoFix ---
         fixed = auto_fix_test_dir(self.output_dir)
         if fixed > 0:
             logger.info(f"Auto-Fix: 修复 {fixed} 个文件")
