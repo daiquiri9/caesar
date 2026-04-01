@@ -180,6 +180,7 @@ class Orchestrator:
         logger.info("=" * 60)
 
         try:
+            auto_fix_test_dir(self.output_dir)
             run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
         except RuntimeError as e:
             logger.error(f"Runner 执行失败: {e}")
