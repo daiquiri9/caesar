@@ -555,6 +555,54 @@
 
 ---
 
+## 2026-04-01 exit_code 解析修复 + auto_fixer 规则单源化
+
+**背景**：全量验证 2.2% 通过率，根因① `_parse_batch_output` 用 `+10` 缓冲区捞到下一行碎片导致 exit_code 永远 -1；② LLM 生成裸头文件行（`"foo.h"` 无 `#include`）导致编译失败。
+
+### exit_code 解析修复 (`671f853`)
+
+- `docker_manager.py`：`end_tag` 后的 exit code 提取改为 `find('\n')` 截到行尾，不用 `+10` 固定缓冲
+- 同时删除 `_YUM_FIX_METALINK`（metalink 适配不再需要）
+- **效果**：通过率 2.2% → 75.6%
+
+### auto_fixer 裸头文件修复 (`02a3eec`, `4920a1a`)
+
+- `rules.py`：新增 `fix-bare-header` 规则，行首裸 `"foo.h"` / `<foo.h>` → 补 `#include`
+- `auto_fixer.py`：裸头文件 regex 从内联代码迁到 `rules.py`（单源），rules 循环加 `re.MULTILINE`
+- `auto_fixer.py`：保留 include 去重（相邻重复 `#include` 只保留一次）
+- **效果**：通过率 75.6% → 77.8%
+
+### auto_fixer 注释整理 (`0af85bb`)
+
+- `auto_fixer.py`：删除过时的序号注释（`0.` `7.` `8.` `9.`），改为描述性分组（传输层清理 / rules.py 规则 / 复杂规则）
+
+---
+
+## 2026-04-01 yum provides 自动依赖解析
+
+**背景**：`HEADER_PKG_MAP` 手维护 6 条 header→package 映射，新项目要手动补。yum 本身支持 `yum install '*/uuid.h'` 自动解析 -devel 包。
+
+### 删除 HEADER_PKG_MAP (`015a798`)
+
+- `constants.py`：`HEADER_PKG_MAP` → `STANDARD_C_HEADERS`（glibc/POSIX 基础头文件跳过集合）
+- `agents/runner.py`：`_analyze_dependencies` 从 `#include <xxx.h>` 提取非标准头文件，返回 `*/uuid.h` 形式
+- `docker_manager.py`：`_derive_link_flags` 支持 `*/header.h` 格式推导 `-l` flags
+- **效果**：新项目零配置自动解析依赖，不再手维护映射表
+
+---
+
+## 2026-04-01 项目约定迁移 GEMINI.md
+
+**背景**：`.agents/CONVENTIONS.md` 不被自动读取，放项目根目录 `GEMINI.md` 可自动进 Gemini 上下文。
+
+### CONVENTIONS → GEMINI.md (`a592261`, `8fd0e9d`, `a5bff94`, `f1330b6`)
+
+- `.agents/CONVENTIONS.md` → `GEMINI.md`（项目根目录）
+- 新增 §7 修复规则单源化约束
+- §5 Pipeline 输出保护更新文件列表（删 `review_report.json.*`，加 `interfaces.json`/`knowledge.json`/`final_report.json`/`structural_analysis.json`）
+
+---
+
 ## 设计决策备忘
 
 
@@ -590,3 +638,5 @@
 29. **规则单源化**：`rules.py` 是 auto_fixer + designer prompt + knowledge 三处规则的唯一定义点，新增规则只改 1 处
 30. **系统库 fallback**：`_derive_link_flags` 从 `lib*-devel` 包名推导 `-l` 链接 flags，项目源码编译不全时自动 fallback 到系统库
 31. **容器复用**：`--reuse-container` 命名容器模式，yum 安装一次后续复用，迭代时间从 20min+ 降到秒级
+32. **yum provides 依赖解析**：不手维护 header→package 映射，用 `yum install '*/uuid.h'` 让 yum 自动解析 -devel 包
+33. **项目约定自动加载**：`GEMINI.md` 放项目根目录，Gemini 生态工具自动注入上下文，不用手动引用
