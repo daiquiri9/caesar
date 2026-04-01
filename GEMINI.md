@@ -86,9 +86,11 @@ LLM prompt 中的约束 **不能与代码逻辑矛盾**：
 ### 需要用户确认才能操作的内容
 
 - `state.json` — pipeline 状态，用于断点续跑
+- `interfaces.json` — Analyzer 提取的接口列表
+- `structural_analysis.json` — 源码结构分析
+- `knowledge.json` — 知识库（跨轮次积累）
+- `run_report.json` / `final_report.json` — 执行报告
 - `*.c` / `*.sh` / `*.md` — 生成的测试用例
-- `review_report.json.*` — 检视报告
-- `run_report.json` — 执行报告
 - 整个 `*_test/` 目录
 
 ### 不需要确认的操作
