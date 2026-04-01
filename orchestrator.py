@@ -200,6 +200,17 @@ class Orchestrator:
                 f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
             )
             self._accumulate_knowledge(failures, "runner_final", 0)
+
+            # 从失败文件名反推接口名，将其从 completed 移除以便下次重跑修复
+            failed_interfaces = self._map_failures_to_interfaces(
+                failures, interface_list
+            )
+            if failed_interfaces:
+                completed -= failed_interfaces
+                logger.info(
+                    f"以下接口将在下次运行时重新进入修复循环: {failed_interfaces}"
+                )
+
             # 生成报告但标记未全部通过
             self._generate_final_report(interfaces, all_test_files, run_result)
             self._save_state({
@@ -226,6 +237,33 @@ class Orchestrator:
             "completed_at": datetime.now().isoformat(),
         })
         return True
+
+    def _map_failures_to_interfaces(
+        self, failures: list[dict], interface_list: list[dict]
+    ) -> set[str]:
+        """从失败的测试文件名反推接口名
+
+        文件名格式: test_{sanitize_name}_{category}.NNN.c
+        通过匹配 interface_list 中各接口的 sanitize_name 前缀来定位。
+        """
+        # 构建 sanitized_name → interface_name 映射（长名优先，保证最长前缀匹配）
+        name_map: list[tuple[str, str]] = []
+        for iface in interface_list:
+            iname = iface.get("name", "")
+            safe = sanitize_name(iname)
+            name_map.append((safe, iname))
+        name_map.sort(key=lambda x: len(x[0]), reverse=True)
+
+        failed_ifaces: set[str] = set()
+        for f in failures:
+            filename = f.get("file", f.get("filename", ""))
+            stem = filename.removeprefix("test_")
+            for safe, iname in name_map:
+                if stem.startswith(f"{safe}_"):
+                    failed_ifaces.add(iname)
+                    break
+
+        return failed_ifaces
 
     def _process_one_interface(
         self,

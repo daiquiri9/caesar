@@ -383,13 +383,20 @@ class DockerManager:
         # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
         lib_name = "_caesar_project.a"
         if source_files:
-            parts.append("# 预编译项目源文件（逐个编译，跳过失败的）")
+            parts.append("# 预编译项目源文件（逐个编译，记录失败的）")
+            parts.append("_COMPILE_FAILED=''")
             for src in source_files:
+                basename = os.path.basename(src)
                 parts.append(
-                    f"clang -c {src} {include_flags} -Wall -Wno-error 2>/dev/null || true"
+                    f"if ! clang -c {src} {include_flags} -Wall -Wno-error 2>/tmp/_cc_err.txt; then"
+                    f" echo '[WARN] 源文件编译失败: {basename}' >&2;"
+                    f" cat /tmp/_cc_err.txt >&2;"
+                    f" _COMPILE_FAILED=\"$_COMPILE_FAILED {basename}\";"
+                    f" fi"
                 )
             parts.append(f"ar rcs {lib_name} *.o 2>/dev/null || true")
-            parts.append("rm -f *.o")
+            parts.append("rm -f *.o /tmp/_cc_err.txt")
+            parts.append('[ -n "$_COMPILE_FAILED" ] && echo "[WARN] 以下源文件未编入静态库:$_COMPILE_FAILED" >&2')
             lib_link = lib_name
         else:
             lib_link = ""
