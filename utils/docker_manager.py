@@ -273,12 +273,12 @@ class DockerManager:
         # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
         lib_name = "_caesar_project.a"
         if source_files:
-            src_str = " ".join(source_files)
-            parts.append("# 预编译项目源文件")
-            parts.append(
-                f"clang -c {src_str} {include_flags} -Wall -Wno-error 2>&1"
-            )
-            parts.append(f"ar rcs {lib_name} *.o 2>/dev/null")
+            parts.append("# 预编译项目源文件（逐个编译，跳过失败的）")
+            for src in source_files:
+                parts.append(
+                    f"clang -c {src} {include_flags} -Wall -Wno-error 2>/dev/null || true"
+                )
+            parts.append(f"ar rcs {lib_name} *.o 2>/dev/null || true")
             parts.append("rm -f *.o")
             lib_link = lib_name
         else:
