@@ -20,9 +20,10 @@ logger = logging.getLogger(__name__)
 class RunnerAgent(BaseAgent):
     """测试执行 Agent"""
 
-    def __init__(self, llm: LLMClient, prompts_dir: str, config: dict, dockerfile_path: str):
+    def __init__(self, llm: LLMClient, prompts_dir: str, config: dict,
+                 dockerfile_path: str, reuse_container: bool = False):
         super().__init__(llm, prompts_dir)
-        self.docker = DockerManager(config)
+        self.docker = DockerManager(config, reuse_container=reuse_container)
         self.dockerfile_path = dockerfile_path
         self._image_ready = False
         self._extra_packages: list[str] = []

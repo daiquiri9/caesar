@@ -66,6 +66,11 @@ def main():
         default="config.yaml",
         help="配置文件路径 (默认: config.yaml)",
     )
+    parser.add_argument(
+        "--reuse-container",
+        action="store_true",
+        help="复用已有容器（跳过重复 yum 安装，加速迭代）",
+    )
     args = parser.parse_args()
 
     # 验证项目路径
@@ -103,7 +108,8 @@ def main():
     logger.info(f"崩溃日志: {crash_log}")
 
     # 启动编排器
-    orchestrator = Orchestrator(project_path, config)
+    orchestrator = Orchestrator(project_path, config,
+                                reuse_container=args.reuse_container)
     try:
         success = orchestrator.run()
     except Exception:

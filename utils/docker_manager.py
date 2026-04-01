@@ -27,6 +27,28 @@ logger = logging.getLogger(__name__)
 _YUM_FIX_METALINK = "sed -i '/^metalink=/d' /etc/yum.repos.d/*.repo"
 _YUM_INSTALL_CMD = f"{_YUM_FIX_METALINK} && yum install -y --skip-broken --setopt=timeout=60"
 
+# 容器复用：用命名容器避免每次重新 yum install
+_CONTAINER_NAME_PREFIX = "caesar_runner"
+
+
+def _derive_link_flags(packages: list[str] | None) -> str:
+    """从 -devel 包名推导链接 flags
+
+    例: ['libuuid-devel', 'gcc'] → '-luuid'
+    """
+    if not packages:
+        return ""
+    flags = []
+    for pkg in packages:
+        if pkg.endswith("-devel"):
+            name = pkg.removesuffix("-devel")
+            # libfoo-devel → -lfoo;  foo-devel → -lfoo
+            if name.startswith("lib"):
+                name = name[3:]
+            if name and name not in ("glibc",):  # glibc 不需要 -l
+                flags.append(f"-l{name}")
+    return " ".join(flags)
+
 
 class RunResult:
     """测试执行结果"""
@@ -51,11 +73,13 @@ class RunResult:
 class DockerManager:
     """Docker 容器管理器"""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, reuse_container: bool = False):
         runner_cfg = config.get("runner", {})
         self.base_image = runner_cfg.get("base_image", "openeuler:24.03-lts-sp1")
         self.test_image = runner_cfg.get("test_image", "oetest:latest")
         self._image_built = False
+        self._reuse_container = reuse_container
+        self._container_ready = False  # yum 已在复用容器中安装过
 
     def image_exists(self) -> bool:
         """检查测试镜像是否已存在"""
@@ -144,6 +168,7 @@ class DockerManager:
             self.test_image,
             "bash", "-c", command,
         ]
+        # 注意：run_command_in_container 不走容器复用，仅 run_tests 走
 
         logger.debug(f"容器执行: {command}")
         start_time = time.time()
@@ -210,9 +235,13 @@ class DockerManager:
         if source_files:
             logger.info(f"自动发现源文件: {source_files}")
 
+        # 从 -devel 包推导链接 flags（如 libuuid-devel → -luuid）
+        link_flags = _derive_link_flags(extra_packages)
+
         # 构建批量执行脚本并写入文件（避免 bash -c 参数过长导致容器启动失败）
         batch_script = self._build_batch_script(
             test_files, include_flags, source_files, extra_packages,
+            link_flags=link_flags,
         )
         script_path = os.path.join(abs_test_dir, "_caesar_run.sh")
         with open(script_path, "w", encoding="utf-8") as f:
@@ -220,14 +249,21 @@ class DockerManager:
             f.write(batch_script)
         os.chmod(script_path, 0o755)
 
-        # 单次容器执行（通过脚本文件而非 bash -c 参数）
+        # 单次容器执行
         logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
-        # yum install 需要额外时间（下载 repodata + RPM），给 120s 预算
-        yum_budget = 120 if extra_packages else 0
-        batch_result = self.run_command_in_container(
-            test_dir, "bash _caesar_run.sh",
-            timeout=TIMEOUT_TEST_EXEC * len(test_files) + yum_budget,
-        )
+        total_timeout = TIMEOUT_TEST_EXEC * len(test_files)
+
+        if self._reuse_container:
+            batch_result = self._exec_in_reused_container(
+                workspace_dir, os.path.basename(abs_test_dir),
+                extra_packages, total_timeout,
+            )
+        else:
+            yum_budget = 120 if extra_packages else 0
+            batch_result = self.run_command_in_container(
+                test_dir, "bash _caesar_run.sh",
+                timeout=total_timeout + yum_budget,
+            )
 
         # 清理临时脚本
         with contextlib.suppress(OSError):
@@ -251,12 +287,80 @@ class DockerManager:
     _MARKER_START = "===CAESAR_TEST_START==="
     _MARKER_END = "===CAESAR_TEST_END==="
 
+    def _exec_in_reused_container(
+        self, workspace_dir: str, test_basename: str,
+        extra_packages: list[str] | None,
+        timeout: int,
+    ) -> RunResult:
+        """在命名容器中执行，首次创建+安装依赖，后续复用"""
+        container_name = f"{_CONTAINER_NAME_PREFIX}_{self.test_image.replace(':', '_')}"
+        workdir = f"/workspace/{test_basename}"
+
+        # 检查容器是否存在
+        inspect = subprocess.run(
+            ["docker", "inspect", container_name],
+            capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
+        )
+
+        if inspect.returncode != 0:
+            # 首次：创建并启动容器（sleep infinity 保活）
+            logger.info(f"[DockerManager] 创建复用容器: {container_name}")
+            subprocess.run(
+                ["docker", "run", "-d", "--name", container_name,
+                 "-v", f"{workspace_dir}:/workspace",
+                 self.test_image, "sleep", "infinity"],
+                capture_output=True, timeout=30,
+            )
+            self._container_ready = False
+        else:
+            # 容器存在但可能已停止
+            subprocess.run(
+                ["docker", "start", container_name],
+                capture_output=True, timeout=10,
+            )
+
+        # 首次安装依赖
+        if not self._container_ready and extra_packages:
+            pkg_str = " ".join(extra_packages)
+            install_cmd = f"{_YUM_INSTALL_CMD} {pkg_str}"
+            logger.info(f"[DockerManager] 安装依赖（仅首次）: {pkg_str}")
+            subprocess.run(
+                ["docker", "exec", container_name,
+                 "bash", "-c", install_cmd],
+                capture_output=True, text=True, timeout=600,
+            )
+            self._container_ready = True
+
+        # 执行测试脚本
+        start_time = time.time()
+        try:
+            result = subprocess.run(
+                ["docker", "exec", "-w", workdir, container_name,
+                 "bash", "_caesar_run.sh"],
+                capture_output=True, text=True, timeout=timeout,
+            )
+            duration = time.time() - start_time
+            return RunResult(
+                exit_code=result.returncode,
+                stdout=result.stdout,
+                stderr=result.stderr,
+                command="bash _caesar_run.sh (reused container)",
+                duration=duration,
+            )
+        except subprocess.TimeoutExpired:
+            duration = time.time() - start_time
+            return RunResult(
+                exit_code=-1, stdout="", stderr=f"容器执行超时 ({timeout}s)",
+                command="bash _caesar_run.sh", duration=duration,
+            )
+
     def _build_batch_script(
         self,
         test_files: list[dict],
         include_flags: str,
         source_files: list[str],
         extra_packages: list[str] | None,
+        link_flags: str = "",
     ) -> str:
         """构建批量编译+执行的 shell 脚本
 
@@ -303,7 +407,7 @@ class DockerManager:
                 compile_cmd = (
                     f"clang -o {basename} {filename} {lib_link} "
                     f"{include_flags} "
-                    f"-Wall -Wno-error -lpthread"
+                    f"-Wall -Wno-error -lpthread {link_flags}"
                 )
                 parts.append(
                     f"({compile_cmd} 2>&1 || "

@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 class Orchestrator:
     """Agent 循环调度器"""
 
-    def __init__(self, project_path: str, config: dict):
+    def __init__(self, project_path: str, config: dict, reuse_container: bool = False):
         self.project_path = os.path.abspath(project_path)
         self.project_name = os.path.basename(self.project_path)
         self.config = config
@@ -69,7 +69,8 @@ class Orchestrator:
         concurrency = config.get("designer", {}).get("concurrency", 1)
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.reviewer = ReviewerAgent(self.llm, prompts_dir)
-        self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path)
+        self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path,
+                                  reuse_container=reuse_container)
 
         # 项目级日志: 所有 pipeline 输出写到 {output_dir}/caesar_{project}.log
         self._setup_project_log()
