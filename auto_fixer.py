@@ -44,10 +44,12 @@ def auto_fix_test_dir(test_dir: str) -> int:
 def fix_c_file(content: str) -> str:
     """对单个 C 文件应用所有确定性修复规则。"""
 
-    # 0. 清除控制字符（LLM 输出偶尔夹带 SOH/STX 等不可见字符）
+    # ── 传输层清理（LLM 输出 artifact） ──
+
+    # 清除控制字符（SOH/STX 等不可见字符）
     content = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', content)
 
-    # 0b. 去重：相邻重复的 #include 只保留一次
+    # 相邻重复的 #include 只保留一次
     content = re.sub(
         r'^(#include\s+[^\n]+)\n\1$',
         r'\1',
@@ -55,7 +57,7 @@ def fix_c_file(content: str) -> str:
         flags=re.MULTILINE,
     )
 
-    # ── 从 rules.py 读取的简单 regex 规则 ──
+    # ── rules.py 定义的 regex 规则（单源） ──
     for rule in FIX_RULES:
         if rule.auto_fix is None:
             continue
@@ -64,32 +66,28 @@ def fix_c_file(content: str) -> str:
 
     # ── 需要上下文/回调的复杂规则 ──
 
-    # exit() → _exit() in fork child (只在有 fork 的文件中)
+    # fork 子进程中 exit() → _exit()
     if 'fork()' in content and '_exit' not in content:
         content = re.sub(r'\bexit\s*\(', '_exit(', content)
 
-    # TEST_ASSERT_EQ(a, b) → TEST_ASSERT((a) == (b), "a == b")
+    # 非标准断言宏 → 标准 TEST_ASSERT
     content = re.sub(
         r'TEST_ASSERT_EQ\s*\(([^)]+)\)',
         _rewrite_assert_eq,
         content,
     )
-
-    # TEST_ASSERT_NEQ(a, b) → TEST_ASSERT((a) != (b), "a != b")
     content = re.sub(
         r'TEST_ASSERT_NEQ\s*\(([^)]+)\)',
         _rewrite_assert_neq,
         content,
     )
-
-    # TEST_ASSERT_NOT_NULL(x) → TEST_ASSERT((x) != NULL, "x != NULL")
     content = re.sub(
         r'TEST_ASSERT_NOT_NULL\s*\(([^)]+)\)',
         _rewrite_assert_not_null,
         content,
     )
 
-    # 7. 缺少 lib_test.h → 删除自定义宏 + 插入 include
+    # 缺少 lib_test.h → 删除自定义宏 + 插入 include
     if TEST_LIB_C_INCLUDE not in content:
         if '#define TEST_ASSERT' in content or '#define TEST_START' in content:
             content = re.sub(
@@ -106,7 +104,7 @@ def fix_c_file(content: str) -> str:
                 count=1,
             )
 
-    # 8. 禁用框架 #include → 删除该行
+    # 禁用测试框架 #include → 删除
     for lib in FORBIDDEN_TEST_FRAMEWORKS:
         if lib in content:
             content = re.sub(
@@ -116,7 +114,7 @@ def fix_c_file(content: str) -> str:
                 flags=re.MULTILINE,
             )
 
-    # 9. POSIX 标准头文件自动补全
+    # POSIX 标准头文件自动补全
     content = _ensure_standard_includes(content)
 
     return content
