@@ -494,7 +494,69 @@
 
 ---
 
+## 2026-03-31 Code Review #5 + Schema 收尾
+
+**背景**：第 5 轮代码检视修复 10 项问题；reviewer prompt 也迁移到 schema 占位符方案。
+
+### Code Review #5 (`e6e8853`)
+
+- `designer.py`：从 rules.py 注入 `{{FIX_RULES}}` 到 prompt + 死代码删除
+- `llm_client.py`：主端点切换时打印日志
+- `orchestrator.py`：删除 20 处未使用的 reviewer_issues 传参
+- `docker_manager.py`：容器 stderr 诊断日志 + source_reader `bare except` 修复
+- `context_builder.py`：API 调用示例增加 null 安全检查
+
+### Reviewer schema 占位符 (`f2e47f1`, `43c39d2`)
+
+- `prompts/reviewer_code.md`：手写 JSON 改为 `{{REVIEW_ISSUE_SCHEMA}}` 占位符
+- `agents/reviewer.py`：`__init__` 注入 `schema_example(ReviewIssue)`
+
+### Bug 模式库 (`8b8b755`)
+
+- `docs/bug_patterns.md`：BP-002 扩展案例 + 新增 BP-014（schema drift 类）
+
+---
+
+## 2026-03-31 ~ 2026-04-01 Pipeline 稳定化 — 规则单源化 + Docker 编译链修复
+
+**背景**：libuuid pipeline 全量验证 1/45 通过率。根因链：① yum metalink 超时 ② `return TEST_END()` 编译错误 ③ `uuid/uuid.h` 头文件路径错误 ④ 全量验证不走 auto_fixer ⑤ 源文件批量编译一个失败全丢 ⑥ 链接缺 `-luuid`。同时 auto_fixer / designer_code.md / knowledge.py 三处维护同一份规则，改一处漏另外两处。
+
+### 规则单源化 (`f037ab9`)
+
+- **新增** `rules.py`：`FixRule` dataclass 集中定义所有 wrong/right/reason/auto_fix 规则
+- `auto_fixer.py`：从 `rules.py` 读取 regex 规则，不再硬编码
+- `prompts/designer_code.md`：section 7 改为 `{{FIX_RULES}}` 占位符
+- `agents/designer.py`：`__init__` 注入 `generate_forbidden_patterns()` 生成的禁止模式段落
+- `knowledge.py`：删除 auto_fixer 已覆盖的 3 条冗余规则
+
+### yum / TEST_END 修复 (`4135b7f`, `50f21d0`)
+
+- `docker_manager.py`：禁用 metalink + `--skip-broken` + timeout 预算 120s
+- `agents/runner.py`：过滤 Debian 风格包名（`*-dev`）
+- `auto_fixer.py`：`return TEST_END()` → `TEST_END()`
+- `prompts/designer_code.md`：明确禁止 `return TEST_END()`
+
+### 头文件路径修复 (`e44c5fa`)
+
+- `rules.py`：新增 `fix-include-path` 规则，`<uuid/uuid.h>` / `"../uuid/uuid.h"` → `"uuid.h"`
+
+### 全量验证 + 编译链修复 (`85c8211`, `5c043bc`)
+
+- `orchestrator.py`：全量 Runner 之前执行 `auto_fix_test_dir()`
+- `docker_manager.py`：源文件改为逐个编译 + `|| true`，跳过缺依赖的（如 gen_uuid.c 缺 `all-io.h`）
+
+### 系统库链接 + 容器复用 (`e908e81`, `0c7c75a`, `721bfaa`)
+
+- **新增** `_derive_link_flags()`：从 `lib*-devel` 包名推导 `-l` flags（`libuuid-devel` → `-luuid`）
+- 编译命令追加 `-luuid`，静态库缺符号时 fallback 到系统 libuuid
+- **新增** `--reuse-container` CLI 参数：命名容器 `docker create` + `docker exec`，首次 yum 后续复用
+- 参数透传：`main.py` → `Orchestrator` → `RunnerAgent` → `DockerManager`
+- yum 超时从 600s 调到 1200s + `TimeoutExpired` 异常处理
+
+---
+
 ## 设计决策备忘
+
 
 
 1. **sec 类别已完全删除**：只保留 fun（功能）和 abn（异常）两类测试
@@ -525,3 +587,6 @@
 26. **头文件 include 注入**：context_builder 从 structural data 提取头文件名注入 prompt，LLM 不再猜系统路径
 27. **双向契约测试**：不仅测 dataclass→from_dict（正向），也测 producer→dataclass（反向），两个方向都有覆盖
 28. **Schema 唯一信源**：prompt JSON 示例从 `schema_example(cls)` 自动生成，不手写；dataclass 是唯一定义点，改了自动同步
+29. **规则单源化**：`rules.py` 是 auto_fixer + designer prompt + knowledge 三处规则的唯一定义点，新增规则只改 1 处
+30. **系统库 fallback**：`_derive_link_flags` 从 `lib*-devel` 包名推导 `-l` 链接 flags，项目源码编译不全时自动 fallback 到系统库
+31. **容器复用**：`--reuse-container` 命名容器模式，yum 安装一次后续复用，迭代时间从 20min+ 降到秒级

@@ -22,10 +22,7 @@ from constants import (
 
 logger = logging.getLogger(__name__)
 
-# openEuler 的 metalink 服务（mirrors.openeuler.org）可能不通，
-# 导致 yum 无限等待。运行时先禁用 metalink，让 yum 直连 baseurl。
-_YUM_FIX_METALINK = "sed -i '/^metalink=/d' /etc/yum.repos.d/*.repo"
-_YUM_INSTALL_CMD = f"{_YUM_FIX_METALINK} && yum install -y --skip-broken --setopt=timeout=60"
+_YUM_INSTALL_CMD = "yum install -y --skip-broken"
 
 # 容器复用：用命名容器避免每次重新 yum install
 _CONTAINER_NAME_PREFIX = "caesar_runner"
@@ -463,8 +460,11 @@ class DockerManager:
             # 提取输出内容（标记行之间）
             test_output = raw_output[start_idx + len(start_tag):end_idx].strip()
 
-            # 从 end_tag 行提取 exit code
-            end_line = raw_output[end_idx:end_idx + len(end_tag) + 10]
+            # 从 end_tag 行提取 exit code（截到行尾，避免 +N 捞到下一行碎片）
+            line_end = raw_output.find('\n', end_idx)
+            if line_end == -1:
+                line_end = len(raw_output)
+            end_line = raw_output[end_idx:line_end]
             exit_code = -1
             with contextlib.suppress(ValueError, IndexError):
                 exit_code = int(end_line.split()[-1])
