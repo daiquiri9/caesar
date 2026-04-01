@@ -35,17 +35,18 @@ def _derive_link_flags(packages: list[str] | None) -> str:
     """从 -devel 包名推导链接 flags
 
     例: ['libuuid-devel', 'gcc'] → '-luuid'
+    仅处理 lib*-devel 形式（libfoo-devel → -lfoo），
+    非 lib 前缀的 -devel 包（如 e2fsprogs-devel）库名不可推导，跳过。
     """
     if not packages:
         return ""
+    # glibc 由编译器自动链接，不需要 -l
+    _SKIP = {"glibc"}
     flags = []
     for pkg in packages:
-        if pkg.endswith("-devel"):
-            name = pkg.removesuffix("-devel")
-            # libfoo-devel → -lfoo;  foo-devel → -lfoo
-            if name.startswith("lib"):
-                name = name[3:]
-            if name and name not in ("glibc",):  # glibc 不需要 -l
+        if pkg.endswith("-devel") and pkg.startswith("lib"):
+            name = pkg.removesuffix("-devel").removeprefix("lib")
+            if name and name not in _SKIP:
                 flags.append(f"-l{name}")
     return " ".join(flags)
 
