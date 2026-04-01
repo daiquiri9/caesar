@@ -85,6 +85,20 @@ FIX_RULES: list[FixRule] = [
         reason="随机/唯一性数据不要用精确断言，留容差",
         auto_fix=None,
     ),
+    FixRule(
+        id="fix-include-path",
+        wrong='#include <uuid/uuid.h>\n#include "../uuid/uuid.h"',
+        right='#include "uuid.h"',
+        reason="不要用系统路径或相对路径引用项目头文件，编译器 -I 已指定 include 目录，直接写文件名",
+        auto_fix=[
+            # <uuid/uuid.h> → "uuid.h"
+            (r'#include\s*<uuid/uuid\.h>', '#include "uuid.h"'),
+            # "../uuid/uuid.h" 或 "../uuid.h" → "uuid.h"
+            (r'#include\s*"\.\./?(?:uuid/)?uuid\.h"', '#include "uuid.h"'),
+            # "uuid/uuid.h" → "uuid.h"
+            (r'#include\s*"uuid/uuid\.h"', '#include "uuid.h"'),
+        ],
+    ),
 ]
 
 
