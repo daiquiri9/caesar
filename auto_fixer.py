@@ -47,6 +47,28 @@ def fix_c_file(content: str) -> str:
     # 0. 清除控制字符（LLM 输出偶尔夹带 SOH/STX 等不可见字符）
     content = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', content)
 
+    # 0b. 行首裸头文件引用：`"foo.h"` / `<foo.h>` → 补 `#include`
+    content = re.sub(
+        r'^(?!#include\b)(<[a-zA-Z_/]+\.h>)\s*$',
+        r'#include \1',
+        content,
+        flags=re.MULTILINE,
+    )
+    content = re.sub(
+        r'^(?!#include\b)("[\w./_-]+\.h")\s*$',
+        r'#include \1',
+        content,
+        flags=re.MULTILINE,
+    )
+
+    # 0c. 去重：相邻重复的 #include 只保留一次
+    content = re.sub(
+        r'^(#include\s+[^\n]+)\n\1$',
+        r'\1',
+        content,
+        flags=re.MULTILINE,
+    )
+
     # ── 从 rules.py 读取的简单 regex 规则 ──
     for rule in FIX_RULES:
         if rule.auto_fix is None:
