@@ -1,7 +1,7 @@
 """确定性自动修复模块
 
 在 Reviewer 审查之前运行，对 C 测试文件应用无歧义的文本替换修复。
-新增规则的归属见 .agents/CONVENTIONS.md §7。
+新增规则的归属见 GEMINI.md §7。
 """
 
 import logging
