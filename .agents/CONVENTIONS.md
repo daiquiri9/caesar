@@ -101,3 +101,27 @@ LLM prompt 中的约束 **不能与代码逻辑矛盾**：
 ## 6. 临时冒烟测试
 
 临时性的验证/冒烟测试脚本统一放在 `./tmp/` 目录下，使用 shell 命令（`cat > ./tmp/xxx.py << 'EOF'`）创建，**不需要找用户确认**。`./tmp/` 已在 `.gitignore` 中。
+
+---
+
+## 7. 修复规则单源化 (rules.py)
+
+`rules.py` 是所有「LLM 常犯错误」修复规则的唯一定义点。三个消费者共享同一份定义：
+
+| 消费者 | 用途 |
+|--------|------|
+| `auto_fixer.py` | 编译前自动修复（regex 替换） |
+| `designer prompt` | 告知 LLM 「禁止模式」，预防生成错误代码 |
+| `knowledge.py` | 运行时发现的重复教训，升级为规则后从 knowledge 中删除 |
+
+### 判断标准
+
+- **能用 regex 定义 wrong→right 的** → 加到 `rules.py` 的 `FIX_RULES`
+- **需要回调/上下文判断的**（如 fork 检测、宏重写） → 留在 `auto_fixer.py`
+- **纯传输层清理的**（如控制字符、include 去重） → 留在 `auto_fixer.py`
+
+### 新增规则流程
+
+1. 在 `rules.py` 添加 `FixRule(id=..., wrong=..., right=..., reason=..., auto_fix=[...])`
+2. 不需要改 `auto_fixer.py`（自动循环执行）
+3. 不需要改 `designer_code.md`（`{{FIX_RULES}}` 占位符自动注入）
