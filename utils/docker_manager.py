@@ -324,11 +324,14 @@ class DockerManager:
             pkg_str = " ".join(extra_packages)
             install_cmd = f"{_YUM_INSTALL_CMD} {pkg_str}"
             logger.info(f"[DockerManager] 安装依赖（仅首次）: {pkg_str}")
-            subprocess.run(
-                ["docker", "exec", container_name,
-                 "bash", "-c", install_cmd],
-                capture_output=True, text=True, timeout=600,
-            )
+            try:
+                subprocess.run(
+                    ["docker", "exec", container_name,
+                     "bash", "-c", install_cmd],
+                    capture_output=True, text=True, timeout=1200,
+                )
+            except subprocess.TimeoutExpired:
+                logger.warning("[DockerManager] yum 安装超时，继续执行（部分依赖可能缺失）")
             self._container_ready = True
 
         # 执行测试脚本
