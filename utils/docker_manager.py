@@ -29,22 +29,27 @@ _CONTAINER_NAME_PREFIX = "caesar_runner"
 
 
 def _derive_link_flags(packages: list[str] | None) -> str:
-    """从 -devel 包名推导链接 flags
+    """从依赖列表推导链接 flags
 
-    例: ['libuuid-devel', 'gcc'] → '-luuid'
-    仅处理 lib*-devel 形式（libfoo-devel → -lfoo），
-    非 lib 前缀的 -devel 包（如 e2fsprogs-devel）库名不可推导，跳过。
+    支持两种格式：
+    - yum provides: '*/uuid.h' → -luuid
+    - 包名: 'libuuid-devel' → -luuid
     """
     if not packages:
         return ""
-    # glibc 由编译器自动链接，不需要 -l
-    _SKIP = {"glibc"}
+    _SKIP = {"glibc", "c", "m", "pthread", "rt", "dl"}  # 编译器自动链接
     flags = []
     for pkg in packages:
-        if pkg.endswith("-devel") and pkg.startswith("lib"):
+        name = ""
+        if pkg.startswith("*/"):
+            # yum provides 模式：*/uuid.h → uuid, */curl/curl.h → curl
+            header = pkg[2:]  # 去掉 */
+            name = header.split("/")[0].removesuffix(".h")
+        elif pkg.endswith("-devel") and pkg.startswith("lib"):
+            # 传统包名模式：libuuid-devel → uuid
             name = pkg.removesuffix("-devel").removeprefix("lib")
-            if name and name not in _SKIP:
-                flags.append(f"-l{name}")
+        if name and name not in _SKIP:
+            flags.append(f"-l{name}")
     return " ".join(flags)
 
 

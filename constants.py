@@ -85,15 +85,27 @@ DOCKER_BASE_PACKAGES = frozenset({
     "zlib-devel",
 })
 
-# C 头文件 → 系统包映射（用于自动依赖推断）
-HEADER_PKG_MAP = {
-    "pthread.h": "glibc-devel",
-    "sys/mman.h": "glibc-devel",
-    "pam_appl.h": "pam-devel",
-    "openssl/": "openssl-devel",
-    "curl/": "libcurl-devel",
-    "numa.h": "numactl-devel",
-}
+# glibc-devel / POSIX 基础头文件（不需要额外 yum install 的）
+# 非此集合的 #include <xxx.h> 会通过 yum install '*/xxx.h' 自动解析依赖
+STANDARD_C_HEADERS = frozenset({
+    # C 标准库
+    "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h",
+    "inttypes.h", "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h",
+    "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h",
+    "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h",
+    "string.h", "tgmath.h", "threads.h", "time.h", "uchar.h", "wchar.h",
+    "wctype.h",
+    # POSIX / Linux 常用（glibc-devel 提供）
+    "unistd.h", "fcntl.h", "dirent.h", "dlfcn.h", "fnmatch.h", "glob.h",
+    "grp.h", "netdb.h", "poll.h", "pthread.h", "pwd.h", "regex.h",
+    "sched.h", "semaphore.h", "strings.h", "syslog.h", "termios.h",
+    "arpa/inet.h", "net/if.h", "netinet/in.h", "netinet/tcp.h",
+    "sys/epoll.h", "sys/ioctl.h", "sys/mman.h", "sys/mount.h",
+    "sys/prctl.h", "sys/resource.h", "sys/select.h", "sys/sendfile.h",
+    "sys/socket.h", "sys/stat.h", "sys/statvfs.h", "sys/time.h",
+    "sys/types.h", "sys/uio.h", "sys/un.h", "sys/utsname.h",
+    "sys/wait.h", "sys/xattr.h",
+})
 
 # ============================================================
 # Orchestrator 阶段标识（状态机）

@@ -9,7 +9,7 @@ import logging
 import os
 
 from agents.base import BaseAgent
-from constants import DOCKER_BASE_PACKAGES, HEADER_PKG_MAP
+from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS
 from llm_client import LLMClient
 from models import RunReport, TestResult
 from utils.docker_manager import DockerManager
@@ -123,8 +123,15 @@ class RunnerAgent(BaseAgent):
         self._image_ready = True
 
     def _analyze_dependencies(self, test_dir: str, test_files: list[dict]) -> set:
-        """从测试文件的 #include 推断系统依赖"""
-        deps = set()
+        """从测试文件的 #include 推断系统依赖
+
+        非标准头文件返回 yum file-provides 模式（如 '*/uuid.h'），
+        让 yum 自动解析正确的 -devel 包，不再手动维护映射表。
+        """
+        import re
+        include_re = re.compile(r'#include\s*<([^>]+)>')
+
+        headers: set[str] = set()
         for tf in test_files:
             if tf.get("type") != "c":
                 continue
@@ -134,9 +141,13 @@ class RunnerAgent(BaseAgent):
                     content = f.read()
             except Exception:
                 continue
-            for header, pkg in HEADER_PKG_MAP.items():
-                if header in content:
-                    deps.add(pkg)
+            headers.update(include_re.findall(content))
+
+        # 过滤：标准 C/POSIX 头文件 + 项目自身头文件（用引号 include）
+        deps = set()
+        for h in headers:
+            if h not in STANDARD_C_HEADERS:
+                deps.add(f"*/{h}")
         return deps
 
     def _format_failures(self, failures: list[dict]) -> list[dict]:
