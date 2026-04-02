@@ -249,7 +249,11 @@ class DesignerAgent(BaseAgent):
             )
 
         # 合并文本设计到结果；强制覆盖 category/interface（不信任 LLM 返回值）
-        test_cases = code_result.get("test_cases", [])
+        # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
+        if isinstance(code_result, list):
+            test_cases = code_result
+        else:
+            test_cases = code_result.get("test_cases", [])
         for tc in test_cases:
             if not tc.get("text_content"):
                 tc["text_content"] = text_content
@@ -466,7 +470,11 @@ class DesignerAgent(BaseAgent):
 
             try:
                 result = self.llm.chat_json(messages)
-                test_cases = result.get("test_cases", [])
+                # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
+                if isinstance(result, list):
+                    test_cases = result
+                else:
+                    test_cases = result.get("test_cases", [])
                 # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
                 orig_iface = self._extract_interface_from_filename(filename)
                 orig_cat = self._extract_category_from_filename(filename)
