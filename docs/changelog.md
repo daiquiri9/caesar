@@ -603,6 +603,35 @@
 
 ---
 
+## 2026-04-02 全量验证修复循环 + 不可测接口过滤 + 可观测性
+
+**背景**：全量验证从 77.8% 暴跌到 4.4%。根因链：① 全量验证失败后接口仍标记为 completed 不重跑 ② LLM 修复后的 `_caesar_run.sh` 被无条件删除无法复现 ③ v6/v7 函数在环境中不存在但反复进修复循环浪费 token ④ LLM 返回裸 list 导致 `'list' has no attribute 'get'` ⑤ runner 失败日志截断看不懂。
+
+### 全量验证失败 → 重开修复循环 (`7e634f4`, `9aae307`)
+
+- `orchestrator.py`：新增 `_map_failures_to_interfaces()` — 从失败文件名反推接口名（最长前缀匹配），从 completed 集合移除
+- `orchestrator.py`：`_process_one_interface` 新增 `prior_feedback` 参数 — 有已有文件 + feedback 时跳过生成，直接走 Designer 修复
+- `docker_manager.py`：静态库预编译不再 `2>/dev/null` 吞错误，改为逐文件记录并报告失败
+- **效果**：修复后重跑恢复到 88.9%（40/45）
+
+### 不可测接口智能过滤 (`4d35d58`)
+
+- `orchestrator.py`：`_map_failures_to_interfaces` 增加 `undefined reference` 检测 — 如果接口的所有失败都是 `undefined reference to '接口名'`，标记为不可测，不重进修复循环
+- 原因：libuuid 的 `uuid_generate_time_v6/v7` 实现在 `gen_uuid.c` 中，但该文件依赖 8 个 util-linux 内部头文件（`all-io.h` 等），项目提取方式不完整无法编译，系统 libuuid.so 版本 2.39 也无此符号
+- **效果**：节省 v6/v7 两个接口 × 3 轮修复 × 多次 LLM 调用的无效 token 消耗
+
+### LLM 输出裸 list 防御 (`5aa2636`)
+
+- `designer.py`：`_generate_code` 和 `_fix_test_cases` 两处 `chat_json` 消费点增加 `isinstance(result, list)` 判断
+- 原因：`chat_json` 的 `_sanitize_json_result` 对 list 原样返回，下游 `.get("test_cases")` 报错
+
+### 可观测性 (`dbb7466`, `f581e84`)
+
+- `docker_manager.py`：`_caesar_run.sh` 失败时保留（成功时删除），便于 `docker exec bash _caesar_run.sh` 复现
+- `runner.py`：失败日志从 120 字符扩展到 300 字符
+
+---
+
 ## 设计决策备忘
 
 
@@ -640,3 +669,6 @@
 31. **容器复用**：`--reuse-container` 命名容器模式，yum 安装一次后续复用，迭代时间从 20min+ 降到秒级
 32. **yum provides 依赖解析**：不手维护 header→package 映射，用 `yum install '*/uuid.h'` 让 yum 自动解析 -devel 包
 33. **项目约定自动加载**：`GEMINI.md` 放项目根目录，Gemini 生态工具自动注入上下文，不用手动引用
+34. **不可测接口过滤**：`undefined reference to '接口名'` 类型失败不重进修复循环，避免无效 token 消耗
+35. **全量验证失败恢复**：失败文件名 → 最长前缀匹配反推接口名 → 从 completed 移除 → 带 prior_feedback 直接修复
+36. **调试脚本保留**：`_caesar_run.sh` 失败时不删除，便于 `docker exec` 复现
