@@ -268,12 +268,9 @@ class DockerManager:
                 timeout=total_timeout + yum_budget,
             )
 
-        # 清理临时脚本
-        with contextlib.suppress(OSError):
-            os.remove(script_path)
-
         # 诊断日志：容器执行异常时打印原始输出
-        if batch_result.exit_code != 0 or self._MARKER_START not in batch_result.stdout:
+        has_error = batch_result.exit_code != 0 or self._MARKER_START not in batch_result.stdout
+        if has_error:
             logger.warning(
                 f"[DockerManager] 容器退出码={batch_result.exit_code}, "
                 f"stdout长度={len(batch_result.stdout)}, stderr长度={len(batch_result.stderr)}"
@@ -282,6 +279,11 @@ class DockerManager:
                 logger.warning(f"[DockerManager] stderr: {batch_result.stderr[:500]}")
             if not batch_result.stdout.strip():
                 logger.warning("[DockerManager] stdout 为空，可能超时或容器崩溃")
+
+        # 清理临时脚本（失败时保留，便于 docker exec bash _caesar_run.sh 复现）
+        if not has_error:
+            with contextlib.suppress(OSError):
+                os.remove(script_path)
 
         # 解析批量输出
         return self._parse_batch_output(batch_result.stdout + batch_result.stderr, test_files)
