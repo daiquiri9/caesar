@@ -254,7 +254,12 @@ class Orchestrator:
 
         文件名格式: test_{sanitize_name}_{category}.NNN.c
         通过匹配 interface_list 中各接口的 sanitize_name 前缀来定位。
+
+        排除「undefined reference to 接口名」的失败——
+        这类错误说明函数在项目源码和系统库中都不存在，重跑修复也解决不了。
         """
+        import re
+
         # 构建 sanitized_name → interface_name 映射（长名优先，保证最长前缀匹配）
         name_map: list[tuple[str, str]] = []
         for iface in interface_list:
@@ -263,14 +268,35 @@ class Orchestrator:
             name_map.append((safe, iname))
         name_map.sort(key=lambda x: len(x[0]), reverse=True)
 
-        failed_ifaces: set[str] = set()
+        # 按接口分组失败
+        iface_failures: dict[str, list[dict]] = {}
         for f in failures:
             filename = f.get("file", f.get("filename", ""))
             stem = filename.removeprefix("test_")
             for safe, iname in name_map:
                 if stem.startswith(f"{safe}_"):
-                    failed_ifaces.add(iname)
+                    iface_failures.setdefault(iname, []).append(f)
                     break
+
+        # 过滤：如果接口的所有失败都是 "undefined reference to '接口名'"，
+        # 说明函数在环境中不存在，标记为不可测，不重进修复循环
+        undef_re = re.compile(r"undefined reference to [`'](\w+)'")
+        failed_ifaces: set[str] = set()
+        for iname, flist in iface_failures.items():
+            all_undef = True
+            for f in flist:
+                error_text = f.get("error", "") + f.get("detail", "")
+                refs = undef_re.findall(error_text)
+                if not refs or iname not in refs:
+                    all_undef = False
+                    break
+            if all_undef:
+                logger.info(
+                    f"接口 {iname} 的所有失败均为 undefined reference，"
+                    f"函数在环境中不存在，标记为不可测"
+                )
+            else:
+                failed_ifaces.add(iname)
 
         return failed_ifaces
 
