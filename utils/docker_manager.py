@@ -250,15 +250,24 @@ class DockerManager:
         with open(script_path, "w", encoding="utf-8") as f:
             f.write("#!/bin/bash\nset +e\n")
             f.write(batch_script)
+            f.flush()
+            os.fsync(f.fileno())
         os.chmod(script_path, 0o755)
+        expected_size = os.path.getsize(script_path)
 
         # 单次容器执行
         logger.info(f"[DockerManager] 批量执行 {len(test_files)} 个测试（1 次容器启动）")
         total_timeout = TIMEOUT_TEST_EXEC * len(test_files)
 
+        test_basename = os.path.basename(abs_test_dir)
         if self._reuse_container:
+            # macOS Docker VirtioFS 有文件同步延迟：host 写入后容器可能仍读到旧内容。
+            # 在容器内校验文件大小，确认 sync 完成后再执行。
+            self._wait_for_file_sync(
+                test_basename, "_caesar_run.sh", expected_size,
+            )
             batch_result = self._exec_in_reused_container(
-                workspace_dir, os.path.basename(abs_test_dir),
+                workspace_dir, test_basename,
                 extra_packages, total_timeout,
             )
         else:
@@ -291,6 +300,48 @@ class DockerManager:
     # 批量执行内部标记
     _MARKER_START = "===CAESAR_TEST_START==="
     _MARKER_END = "===CAESAR_TEST_END==="
+
+    # macOS Docker volume mount 文件同步
+    _SYNC_MAX_WAIT = 5       # 最长等待秒数
+    _SYNC_POLL_INTERVAL = 0.3  # 轮询间隔
+
+    def _wait_for_file_sync(
+        self, test_basename: str, filename: str, expected_size: int,
+    ):
+        """等待容器内通过 volume mount 看到最新文件（macOS VirtioFS 同步延迟）
+
+        在 host 侧 fsync 后，容器内可能仍读到旧内容。
+        通过 docker exec stat 轮询文件大小，确认与 host 一致后才返回。
+        """
+        container_name = f"{_CONTAINER_NAME_PREFIX}_{self.test_image.replace(':', '_')}"
+        workdir = f"/workspace/{test_basename}"
+        waited = 0.0
+        while waited < self._SYNC_MAX_WAIT:
+            try:
+                result = subprocess.run(
+                    ["docker", "exec", "-w", workdir, container_name,
+                     "stat", "-c", "%s", filename],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if result.returncode == 0:
+                    container_size = int(result.stdout.strip())
+                    if container_size == expected_size:
+                        if waited > 0:
+                            logger.info(
+                                f"[DockerManager] 文件同步完成，等待了 {waited:.1f}s"
+                            )
+                        return
+                    logger.debug(
+                        f"[DockerManager] 文件同步中: "
+                        f"容器={container_size}, 期望={expected_size}"
+                    )
+            except (subprocess.TimeoutExpired, ValueError):
+                pass
+            time.sleep(self._SYNC_POLL_INTERVAL)
+            waited += self._SYNC_POLL_INTERVAL
+        logger.warning(
+            f"[DockerManager] 文件同步等待超时 ({self._SYNC_MAX_WAIT}s)，继续执行"
+        )
 
     def _exec_in_reused_container(
         self, workspace_dir: str, test_basename: str,

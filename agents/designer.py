@@ -475,6 +475,14 @@ class DesignerAgent(BaseAgent):
                     test_cases = result
                 else:
                     test_cases = result.get("test_cases", [])
+                # 修复单个文件时只取第一个 test_case，多余的是 LLM 幻觉
+                # （LLM 常把 abn+fun 塞在一次返回里，导致畸形文件名）
+                if len(test_cases) > 1:
+                    logger.warning(
+                        f"[Designer] 修复 {filename} 时 LLM 返回 "
+                        f"{len(test_cases)} 个 test_case，只保留第 1 个"
+                    )
+                    test_cases = test_cases[:1]
                 # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
                 orig_iface = self._extract_interface_from_filename(filename)
                 orig_cat = self._extract_category_from_filename(filename)
@@ -563,13 +571,19 @@ class DesignerAgent(BaseAgent):
             code_content = tc.get("code_content", "")
 
             # 规范化 tc_id：从 interface+category 重新推导，不信任 LLM 编的名字
-            iface_name = tc.get("interface", "")
+            iface_name = tc.get("interface") or ""
             if iface_name:
                 safe_name = sanitize_name(iface_name)
                 tc_id = test_file_prefix(safe_name, category) + ".001"
-            elif not tc_id:
-                counters[category] = counters.get(category, 0) + 1
-                tc_id = f"test_unknown_{category}.{counters[category]:03d}"
+            else:
+                # interface 缺失 → 无法生成正确文件名，跳过
+                # （LLM 返回 null/空的 interface 常伴随畸形 id，直接使用会
+                #   产生如 test_X_abn_001_c_test_X_fun.001.c 的大量垃圾文件）
+                logger.warning(
+                    f"[Designer] 跳过: test_case 缺少 interface 字段, "
+                    f"id={tc_id!r}"
+                )
+                continue
 
             # 写入文本用例
             md_filename = f"{tc_id}.md"
