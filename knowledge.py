@@ -58,10 +58,12 @@ def load_knowledge(output_dir: str) -> list[dict]:
 
 
 def save_knowledge(output_dir: str, entries: list[dict]):
-    """保存知识库（合并去重后写入）"""
+    """保存知识库（原子写入：先写临时文件再 rename）"""
     path = os.path.join(output_dir, KNOWLEDGE_FILE)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(entries, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, path)
     logger.info(f"[Knowledge] 知识库已更新: {len(entries)} 条 → {path}")
 
 

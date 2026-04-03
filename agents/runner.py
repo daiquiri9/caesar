@@ -7,6 +7,7 @@
 import json
 import logging
 import os
+import re
 
 from agents.base import BaseAgent
 from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS
@@ -128,7 +129,6 @@ class RunnerAgent(BaseAgent):
         非标准头文件返回 yum file-provides 模式（如 '*/uuid.h'），
         让 yum 自动解析正确的 -devel 包，不再手动维护映射表。
         """
-        import re
         include_re = re.compile(r'#include\s*<([^>]+)>')
 
         headers: set[str] = set()

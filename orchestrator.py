@@ -9,6 +9,7 @@
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
@@ -258,7 +259,6 @@ class Orchestrator:
         排除「undefined reference to 接口名」的失败——
         这类错误说明函数在项目源码和系统库中都不存在，重跑修复也解决不了。
         """
-        import re
 
         # 构建 sanitized_name → interface_name 映射（长名优先，保证最长前缀匹配）
         name_map: list[tuple[str, str]] = []

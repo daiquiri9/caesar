@@ -19,6 +19,7 @@ from constants import (
     TEST_LIB_FILES,
     TIMEOUT_SHELL_SYNTAX,
     TIMEOUT_SHELLCHECK,
+    extract_interface_from_filename,
     sanitize_name,
     test_file_prefix,
 )
@@ -272,29 +273,7 @@ class ReviewerAgent(BaseAgent):
         except Exception:
             return 0
 
-    @staticmethod
-    def _extract_interface_from_filename(filename: str) -> str:
-        """从测试文件名提取目标接口名
-
-        test_cap_set_flag_fun.001.c → cap_set_flag
-        test_cap_init_abn.001.sh → cap_init
-        """
-        base = filename
-        # 去扩展名
-        for ext in (".c", ".sh", ".md"):
-            if base.endswith(ext):
-                base = base[:-len(ext)]
-        # 去编号 .001
-        base = re.sub(r'\.\d+$', '', base)
-        # 去类型后缀 _fun / _abn
-        for cat in TEST_CATEGORY_KEYS:
-            if base.endswith(f"_{cat}"):
-                base = base[:-len(cat) - 1]
-                break
-        # 去 test_ 前缀
-        if base.startswith("test_"):
-            base = base[5:]
-        return base
+    _extract_interface_from_filename = staticmethod(extract_interface_from_filename)
 
     def _check_syntax(self, test_dir: str, target_files: set[str] | None = None) -> list[dict]:
         """静态语法检查（bash -n for shell, 基本检查 for C）"""

@@ -141,6 +141,41 @@ def test_file_prefix(safe_name: str, category: str) -> str:
     return f"test_{safe_name}_{category}"
 
 
+def extract_interface_from_filename(filename: str) -> str:
+    """从测试文件名提取目标接口名
+
+    test_cap_set_flag_fun.001.c → cap_set_flag
+    test_cap_init_abn.001.sh → cap_init
+    """
+    base = filename
+    # 去扩展名
+    for ext in (".c", ".sh", ".md"):
+        if base.endswith(ext):
+            base = base[:-len(ext)]
+    # 去编号 .001
+    base = re.sub(r'\.\d+$', '', base)
+    # 去类型后缀 _fun / _abn
+    for cat in TEST_CATEGORY_KEYS:
+        if base.endswith(f"_{cat}"):
+            base = base[:-len(cat) - 1]
+            break
+    # 去 test_ 前缀
+    if base.startswith("test_"):
+        base = base[5:]
+    return base
+
+
+def extract_category_from_filename(filename: str) -> str:
+    """从测试文件名提取 category
+
+    test_cap_init_fun.001.c → fun
+    """
+    for cat in TEST_CATEGORY_KEYS:
+        if f"_{cat}." in filename or filename.endswith(f"_{cat}"):
+            return cat
+    return ""
+
+
 # ============================================================
 # Skill 加载器
 # ============================================================

@@ -22,6 +22,8 @@ from constants import (
     TEST_CATEGORIES,
     TEST_CATEGORY_KEYS,
     TEST_LIB_FILES,
+    extract_category_from_filename,
+    extract_interface_from_filename,
     load_skill_guide,
     sanitize_name,
     test_file_prefix,
@@ -567,7 +569,6 @@ class DesignerAgent(BaseAgent):
             写入的文件信息列表
         """
         written = []
-        counters: dict[str, int] = {k: 0 for k in TEST_CATEGORY_KEYS}
 
         for tc in test_cases:
             tc_id = tc.get("id", "")
@@ -623,34 +624,6 @@ class DesignerAgent(BaseAgent):
             logger.info(f"[Designer] 写入 {len(written)} 个文件: {names}")
         return written
 
-    @staticmethod
-    def _extract_interface_from_filename(filename: str) -> str:
-        """从测试文件名提取目标接口名
-
-        test_cap_set_flag_fun.001.c → cap_set_flag
-        """
-        import re
-        base = filename
-        for ext in (".c", ".sh", ".md"):
-            if base.endswith(ext):
-                base = base[:-len(ext)]
-        base = re.sub(r'\.\d+$', '', base)
-        for cat in TEST_CATEGORY_KEYS:
-            if base.endswith(f"_{cat}"):
-                base = base[:-len(cat) - 1]
-                break
-        if base.startswith("test_"):
-            base = base[5:]
-        return base
-
-    @staticmethod
-    def _extract_category_from_filename(filename: str) -> str:
-        """从测试文件名提取 category
-
-        test_cap_init_fun.001.c → fun
-        """
-        for cat in TEST_CATEGORY_KEYS:
-            if f"_{cat}." in filename or filename.endswith(f"_{cat}"):
-                return cat
-        return ""
+    _extract_interface_from_filename = staticmethod(extract_interface_from_filename)
+    _extract_category_from_filename = staticmethod(extract_category_from_filename)
 
