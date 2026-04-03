@@ -88,3 +88,27 @@
 - **案例**：`5c08c6e` `#include "../lib/lib_test.h"` 前有 SOH 字符 → 编译报 `expected identifier`，clang-tidy/fixit 无法修复
 - **防范**：auto_fixer 规则 0 用正则清除所有 C0 控制字符（保留 TAB/LF/CR）
 - **检视项**：2h
+
+### BP-015: macOS Docker volume mount 文件同步延迟
+- **根因**：macOS Docker Desktop 的 VirtioFS/gRPC-FUSE 文件共享存在传播延迟，host 写完文件后容器内可能仍读到旧内容
+- **案例**：`ec57ecf` 修复循环写 2-test 版 `_caesar_run.sh`，0.6s 后覆写为 45-test 版，容器仍执行旧脚本 → 45 个测试中 43 个 exit=-1
+- **防范**：① 写文件后 `f.flush()` + `os.fsync()` ② 执行前用 `docker exec stat` 轮询确认容器内文件大小与 host 一致
+- **检视项**：2d（外部调用的异常处理/前置校验）
+
+### BP-016: LLM 修复单文件时返回多个 test_case
+- **根因**：要求 LLM 修复一个 abn 文件，LLM 把对应的 fun 也塞进返回 JSON，多余的 test_case 缺 interface 字段或 interface 值错误
+- **案例**：`ec57ecf` 产生 `test_uuid_unparse_upper_abn_001_c_test_uuid_unparse_upper_fun.001.c` 等 5 个畸形文件
+- **防范**：修复单文件时只保留 LLM 返回的第一个 test_case，丢弃多余的
+- **检视项**：2h（BP-001 的变体：LLM 返回超出请求范围的内容）
+
+### BP-017: LLM 编造不在测试目标中的接口
+- **根因**：LLM 在 test_case 中返回项目里确实存在但不在 Analyzer 提取的接口列表中的 interface 名
+- **案例**：`b02e983` LLM 生成了 `uuid_namespace` 的测试，但该接口不在 21 个目标接口中，成为孤儿文件
+- **防范**：`_write_test_files` 维护合法接口白名单（`valid_interfaces`），非目标接口的 test_case 直接 skip
+- **检视项**：2h（不信任 LLM 返回的元数据）
+
+### BP-018: 批量输出解析的子串提取脆弱
+- **根因**：`_parse_batch_output` 用 `end_tag` 后取固定偏移（+10 字节）提取 exit code，当行末恰好与下一行标记相邻时 `split()[-1]` 获取到非数字内容
+- **案例**：`671f853` exit_code 永远解析为 -1，即使测试实际通过
+- **防范**：定位标记后用 `find('\n')` 截到行尾再提取，不用固定偏移
+- **检视项**：2d（外部数据的精确解析）
