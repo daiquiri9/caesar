@@ -49,6 +49,8 @@ class DesignerAgent(BaseAgent):
         )
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
+        # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
+        self._valid_interfaces: set[str] = set()
 
     def run(
         self,
@@ -75,6 +77,9 @@ class DesignerAgent(BaseAgent):
         self._knowledge = load_knowledge(output_dir)
         project_name = interfaces.get("project", "unknown")
         interface_list = interfaces.get("interfaces", [])
+        self._valid_interfaces = {
+            sanitize_name(i.get("name", "")) for i in interface_list
+        } - {""}
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
 
         os.makedirs(output_dir, exist_ok=True)
@@ -123,6 +128,7 @@ class DesignerAgent(BaseAgent):
         self._deploy_libs(output_dir)
 
         iface_name = interface.get("name", "unknown")
+        self._valid_interfaces.add(sanitize_name(iface_name))
         logger.info(f"[Designer] 生成接口 {iface_name} 的测试用例")
 
         all_written = []
@@ -572,18 +578,21 @@ class DesignerAgent(BaseAgent):
 
             # 规范化 tc_id：从 interface+category 重新推导，不信任 LLM 编的名字
             iface_name = tc.get("interface") or ""
-            if iface_name:
-                safe_name = sanitize_name(iface_name)
-                tc_id = test_file_prefix(safe_name, category) + ".001"
-            else:
-                # interface 缺失 → 无法生成正确文件名，跳过
-                # （LLM 返回 null/空的 interface 常伴随畸形 id，直接使用会
-                #   产生如 test_X_abn_001_c_test_X_fun.001.c 的大量垃圾文件）
+            if not iface_name:
                 logger.warning(
                     f"[Designer] 跳过: test_case 缺少 interface 字段, "
                     f"id={tc_id!r}"
                 )
                 continue
+            safe_name = sanitize_name(iface_name)
+            # 白名单校验：阻止 LLM 编造不在测试目标中的接口
+            if self._valid_interfaces and safe_name not in self._valid_interfaces:
+                logger.warning(
+                    f"[Designer] 跳过: interface={iface_name!r} "
+                    f"不在合法接口列表中（LLM 幻觉）"
+                )
+                continue
+            tc_id = test_file_prefix(safe_name, category) + ".001"
 
             # 写入文本用例
             md_filename = f"{tc_id}.md"
