@@ -23,7 +23,7 @@ from constants import (
     sanitize_name,
     test_file_prefix,
 )
-from knowledge import load_knowledge, query_knowledge
+from knowledge import KNOWLEDGE_CODE_MATCHERS, load_knowledge, query_knowledge
 from llm_client import LLMClient
 from models import ReviewIssue, ReviewReport, schema_example
 
@@ -535,19 +535,9 @@ class ReviewerAgent(BaseAgent):
                 pattern = entry.get("pattern", "")
                 lesson = entry.get("lesson", "")
 
-                # 按 pattern 做确定性匹配
-                hit = False
-                if pattern == "null_crash" and "longjmp" in content:
-                    hit = True
-                elif pattern == "framework_misuse":
-                    for macro in ("TEST_ASSERT_EQ", "TEST_ASSERT_NEQ", "TEST_ASSERT_NOT_NULL"):
-                        if macro in content:
-                            hit = True
-                            break
-                elif (pattern == "assertion_logic" and re.search(r'TEST_ASSERT\s*\(\s*1\s*,', content)) or (pattern == "compile_error" and "implicit declaration" in content):
-                    hit = True
-
-                if hit:
+                # 用 KNOWLEDGE_CODE_MATCHERS（knowledge.py 单源）做确定性匹配
+                matcher = KNOWLEDGE_CODE_MATCHERS.get(pattern)
+                if matcher and matcher(content):
                     issues.append({
                         "type": f"knowledge_{pattern}",
                         "file": filename,

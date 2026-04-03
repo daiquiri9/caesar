@@ -44,6 +44,20 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
 ]
 
 
+# 知识库→源码确定性匹配器（Reviewer._check_known_issues 消费）
+# pattern_name → callable(content: str) -> bool
+KNOWLEDGE_CODE_MATCHERS: dict[str, callable] = {
+    PATTERN_NULL_CRASH: lambda c: "longjmp" in c,
+    "framework_misuse": lambda c: any(
+        m in c for m in ("TEST_ASSERT_EQ", "TEST_ASSERT_NEQ", "TEST_ASSERT_NOT_NULL")
+    ),
+    PATTERN_ASSERTION_LOGIC: lambda c: bool(
+        re.search(r'TEST_ASSERT\s*\(\s*1\s*,', c)
+    ),
+    PATTERN_COMPILE_ERROR: lambda c: "implicit declaration" in c,
+}
+
+
 def load_knowledge(output_dir: str) -> list[dict]:
     """加载已有知识库"""
     path = os.path.join(output_dir, KNOWLEDGE_FILE)

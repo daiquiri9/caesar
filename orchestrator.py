@@ -336,11 +336,9 @@ class Orchestrator:
                 f"检测到 {len(existing_files)} 个已有文件 + "
                 f"{len(prior_feedback)} 条反馈，跳过生成直接修复"
             )
-            fix_files = self.designer.run(
-                interfaces, self.output_dir, feedback=prior_feedback,
-                structural=structural, project_path=self.project_path,
+            self._fix_and_merge(
+                interfaces, structural, prior_feedback, all_test_files,
             )
-            self._merge_test_files(all_test_files, fix_files)
             auto_fix_test_dir(self.output_dir)
         else:
             # 首次生成
@@ -359,7 +357,20 @@ class Orchestrator:
         if fixed > 0:
             logger.info(f"Auto-Fix: 修复 {fixed} 个文件")
 
-        # --- 3. Review + Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复）---
+        # --- Review + Run 闭环 ---
+        return self._review_run_loop(
+            iface_name, interface, interfaces, structural, all_test_files,
+        )
+
+    def _review_run_loop(
+        self,
+        iface_name: str,
+        interface: dict,
+        interfaces: dict,
+        structural: dict,
+        all_test_files: list[dict],
+    ) -> bool:
+        """Review → Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复）"""
         is_first_gen = True
         for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
             # Review
@@ -371,13 +382,10 @@ class Orchestrator:
                 issues = review.get("issues", [])
                 logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
                 self._accumulate_knowledge(issues, "reviewer", fix_round)
-                # 修复
                 if fix_round < self.MAX_FIX_PER_INTERFACE:
-                    fix_files = self.designer.run(
-                        interfaces, self.output_dir, feedback=issues,
-                        structural=structural, project_path=self.project_path,
+                    self._fix_and_merge(
+                        interfaces, structural, issues, all_test_files,
                     )
-                    self._merge_test_files(all_test_files, fix_files)
                     auto_fix_test_dir(self.output_dir)
                     is_first_gen = False
                     continue
@@ -413,11 +421,9 @@ class Orchestrator:
             self._accumulate_knowledge(failures, "runner", fix_round)
 
             if fix_round < self.MAX_FIX_PER_INTERFACE:
-                fix_files = self.designer.run(
-                    interfaces, self.output_dir, feedback=failures,
-                    structural=structural, project_path=self.project_path,
+                self._fix_and_merge(
+                    interfaces, structural, failures, all_test_files,
                 )
-                self._merge_test_files(all_test_files, fix_files)
                 auto_fix_test_dir(self.output_dir)
                 is_first_gen = False
             else:
@@ -425,6 +431,20 @@ class Orchestrator:
                 return False
 
         return False
+
+    def _fix_and_merge(
+        self,
+        interfaces: dict,
+        structural: dict,
+        feedback: list[dict],
+        all_test_files: list[dict],
+    ) -> None:
+        """调用 Designer 修复并合并结果到 all_test_files"""
+        fix_files = self.designer.run(
+            interfaces, self.output_dir, feedback=feedback,
+            structural=structural, project_path=self.project_path,
+        )
+        self._merge_test_files(all_test_files, fix_files)
 
     @staticmethod
     def _merge_test_files(all_files: list[dict], new_files: list[dict]):
