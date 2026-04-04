@@ -48,7 +48,11 @@ def _derive_link_flags(packages: list[str] | None) -> str:
         if pkg.startswith("*/"):
             # yum provides 模式：*/uuid.h → uuid, */curl/curl.h → curl
             header = pkg[2:]  # 去掉 */
-            name = header.split("/")[0].removesuffix(".h")
+            first_part = header.split("/")[0].removesuffix(".h")
+            # 跳过系统头文件子目录（sys/, linux/, net/ 等不是库名）
+            if first_part not in ("sys", "linux", "net", "arpa", "bits",
+                                  "asm", "scsi", "uapi"):
+                name = first_part
         elif pkg.endswith("-devel") and pkg.startswith("lib"):
             # 传统包名模式：libuuid-devel → uuid
             name = pkg.removesuffix("-devel").removeprefix("lib")
@@ -516,7 +520,7 @@ class DockerManager:
         except subprocess.TimeoutExpired:
             raise RuntimeError(
                 f"源码准备超时 ({self._OE_PREP_TIMEOUT}s): {package_name}"
-            ) from None
+            )
         finally:
             with contextlib.suppress(OSError):
                 os.remove(script_host)
@@ -591,9 +595,8 @@ SPEC_NAME=$(echo "$SRC_RPM" | sed 's/-[0-9].*//')
 echo ">>> Spec 推导名: $SPEC_NAME"
 
 # ── 5. 下载 src.rpm ──
-SRC_URL="$REPO/source/Packages/$SRC_RPM"
-echo ">>> 下载: $SRC_URL"
-curl -fSL --retry 3 --connect-timeout 30 -o "/tmp/$SRC_RPM" "$SRC_URL"
+echo ">>> dnf download --source $PKG ..."
+dnf download --source "$PKG" --destdir /tmp
 
 # ── 6. 安装 src.rpm（→ ~/rpmbuild/SOURCES + SPECS） ──
 rpm -i "/tmp/$SRC_RPM" 2>/dev/null || true
