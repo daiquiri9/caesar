@@ -8,7 +8,13 @@ import logging
 import os
 import re
 
-from constants import BUILD_FILES, NON_LIB_DIRS, SOURCE_EXCLUDE_DIRS, SOURCE_EXTENSIONS
+from constants import (
+    BUILD_FILES,
+    EXISTING_TEST_DIRS,
+    NON_LIB_DIRS,
+    SOURCE_EXCLUDE_DIRS,
+    SOURCE_EXTENSIONS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -535,3 +541,79 @@ def get_project_summary(project_path: str, files: dict) -> str:
         summary_parts.append(f"  - {rel_path} ({size} 字符)")
 
     return "\n".join(summary_parts)
+
+
+def scan_existing_test_coverage(
+    project_path: str, interface_names: list[str],
+) -> dict[str, dict]:
+    """扫描项目自带测试文件，识别哪些接口已被覆盖
+
+    纯 regex 静态分析，0 LLM 调用。
+
+    Args:
+        project_path: 项目根目录
+        interface_names: 待检查的接口名列表
+
+    Returns:
+        {interface_name: {"test_files": [...], "call_count": N}}
+        仅包含 call_count > 0 的接口
+    """
+    if not interface_names:
+        return {}
+
+    project_path = os.path.abspath(project_path)
+    name_set = set(interface_names)
+
+    # 构建一次性匹配所有接口名的 regex
+    # 按长度降序排列，避免短名前缀误匹配
+    sorted_names = sorted(name_set, key=len, reverse=True)
+    pattern = re.compile(
+        r"\b(" + "|".join(re.escape(n) for n in sorted_names) + r")\s*\("
+    )
+
+    # 收集测试文件
+    test_files: list[tuple[str, str]] = []  # (rel_path, abs_path)
+    for root, dirs, filenames in os.walk(project_path):
+        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
+        rel_root = os.path.relpath(root, project_path)
+        root_parts = set(rel_root.replace("\\", "/").split("/"))
+
+        # 只扫描测试目录下的 .c 文件，或项目根下的 *_test.c / *_check.c
+        is_test_dir = bool(root_parts & EXISTING_TEST_DIRS)
+        for fname in filenames:
+            if not fname.endswith(".c"):
+                continue
+            if is_test_dir or fname.endswith("_test.c") or fname.endswith("_check.c"):
+                abs_path = os.path.join(root, fname)
+                rel_path = os.path.relpath(abs_path, project_path)
+                test_files.append((rel_path, abs_path))
+
+    if not test_files:
+        logger.info("[Coverage] 未找到项目自带测试文件")
+        return {}
+
+    # 扫描
+    coverage: dict[str, dict] = {}
+    for rel_path, abs_path in test_files:
+        try:
+            with open(abs_path, encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            continue
+        matches = pattern.findall(content)
+        for name in matches:
+            if name not in coverage:
+                coverage[name] = {"test_files": [], "call_count": 0}
+            entry = coverage[name]
+            if rel_path not in entry["test_files"]:
+                entry["test_files"].append(rel_path)
+            entry["call_count"] += 1
+
+    covered = len(coverage)
+    total = len(name_set)
+    logger.info(
+        f"[Coverage] 自带测试覆盖: {covered}/{total} 接口 "
+        f"({100 * covered // total if total else 0}%), "
+        f"扫描了 {len(test_files)} 个测试文件"
+    )
+    return coverage

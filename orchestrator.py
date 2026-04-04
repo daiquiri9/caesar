@@ -150,6 +150,18 @@ class Orchestrator:
                 logger.info(f"[{idx}/{total}] 接口 {iface_name}: 已完成，跳过")
                 continue
 
+            # 自带测试已覆盖 → 跳过生成
+            existing_cov = iface.get("existing_coverage")
+            if existing_cov and existing_cov.get("call_count", 0) >= 2:
+                cov_files = existing_cov.get("test_files", [])
+                logger.info(
+                    f"[{idx}/{total}] 接口 {iface_name}: "
+                    f"自带测试已覆盖 ({existing_cov['call_count']} 次调用, "
+                    f"{len(cov_files)} 个文件)，跳过"
+                )
+                completed.add(iface_name)
+                continue
+
             logger.info("")
             logger.info("=" * 40)
             logger.info(f"[{idx}/{total}] 接口: {iface_name}")

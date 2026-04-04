@@ -16,6 +16,7 @@ from utils.source_reader import (
     extract_interfaces_structural,
     get_project_summary,
     read_project,
+    scan_existing_test_coverage,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,18 @@ class AnalyzerAgent(BaseAgent):
 
         logger.info(f"[Analyzer] 提取完成，共 {len(catalog.interfaces)} 个接口")
         logger.info(f"[Analyzer] 接口清单已保存: {output_path}")
+
+        # 8. 扫描自带测试覆盖（纯静态分析，0 LLM 调用）
+        iface_names = [i.name for i in catalog.interfaces]
+        coverage = scan_existing_test_coverage(project_path, iface_names)
+        if coverage:
+            for iface_dict in interfaces["interfaces"]:
+                name = iface_dict.get("name", "")
+                if name in coverage:
+                    iface_dict["existing_coverage"] = coverage[name]
+            # 覆盖信息变更后重新保存
+            with open(output_path, "w", encoding="utf-8") as f:
+                json.dump(interfaces, f, ensure_ascii=False, indent=2)
 
         return interfaces
 

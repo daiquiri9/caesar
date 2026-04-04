@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
 from constants import (
+    ACTIVE_CATEGORIES,
     TEST_CATEGORY_KEYS,
     TEST_LIB_FILES,
     TIMEOUT_SHELL_SYNTAX,
@@ -192,7 +193,7 @@ class ReviewerAgent(BaseAgent):
             iface_name = iface.get("name", "unknown")
             safe_name = sanitize_name(iface_name)
 
-            for cat in TEST_CATEGORY_KEYS:
+            for cat in ACTIVE_CATEGORIES:
                 # 检查是否存在该接口+类型的测试文件
                 prefix = test_file_prefix(safe_name, cat)
                 has_code = any(

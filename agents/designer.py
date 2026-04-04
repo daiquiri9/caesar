@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agents.base import BaseAgent
 from constants import (
+    ACTIVE_CATEGORIES,
     DEFAULT_CONCURRENCY,
     TEST_CATEGORIES,
     TEST_CATEGORY_KEYS,
@@ -134,7 +135,7 @@ class DesignerAgent(BaseAgent):
         logger.info(f"[Designer] 生成接口 {iface_name} 的测试用例")
 
         all_written = []
-        for cat in TEST_CATEGORY_KEYS:
+        for cat in ACTIVE_CATEGORIES:
             # 每个 category 前重新加载 knowledge（前一个接口的教训可能已更新）
             self._knowledge = load_knowledge(output_dir)
             try:
@@ -150,7 +151,7 @@ class DesignerAgent(BaseAgent):
         self, project_name: str, interfaces: list, output_dir: str
     ) -> list[dict]:
         """逐接口、逐类型生成所有测试用例（支持并发）"""
-        categories = TEST_CATEGORY_KEYS
+        categories = ACTIVE_CATEGORIES
         all_written = []
         all_written_lock = threading.Lock()
 

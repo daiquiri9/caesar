@@ -19,6 +19,12 @@ TEST_CATEGORIES = {
 }
 TEST_CATEGORY_KEYS = list(TEST_CATEGORIES.keys())
 
+# 当前生效的用例类型（阶段一: 仅功能测试；后期加入覆盖率导向的 abn）
+ACTIVE_CATEGORIES = ["fun"]
+
+# 项目自带测试的目录名（用于 scan_existing_test_coverage）
+EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
+
 # ============================================================
 # 测试库
 # ============================================================

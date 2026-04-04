@@ -8,7 +8,12 @@ import logging
 import os
 from datetime import datetime
 
-from constants import TEST_CATEGORIES, TEST_CATEGORY_KEYS, sanitize_name, test_file_prefix
+from constants import (
+    ACTIVE_CATEGORIES,
+    TEST_CATEGORIES,
+    sanitize_name,
+    test_file_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +33,7 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
 
     # 统计各类型用例数量
     cat_counts = {}
-    for cat in TEST_CATEGORY_KEYS:
+    for cat in ACTIVE_CATEGORIES:
         cat_counts[cat] = sum(1 for f in test_files if f"_{cat}." in f)
 
     # 按接口检查覆盖率（用接口名匹配文件名）
@@ -41,7 +46,7 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
 
         has_cats = {
             cat: any(f"{test_file_prefix(safe_name, cat)}." in f for f in test_files)
-            for cat in TEST_CATEGORY_KEYS
+            for cat in ACTIVE_CATEGORIES
         }
 
         if all(has_cats.values()):
