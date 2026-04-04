@@ -31,14 +31,18 @@ _CONTAINER_NAME_PREFIX = "caesar_runner"
 def _derive_link_flags(packages: list[str] | None) -> str:
     """从依赖列表推导链接 flags
 
-    支持两种格式：
+    支持三种格式：
     - yum provides: '*/uuid.h' → -luuid
-    - 包名: 'libuuid-devel' → -luuid
+    - devel 包名: 'libuuid-devel' → -luuid
+    - 裸包名:     'libuuid' → -luuid
     """
     if not packages:
         return ""
     _SKIP = {"glibc", "c", "m", "pthread", "rt", "dl"}  # 编译器自动链接
+    # 不应推导 link flag 的裸包名（工具链 / 非库）
+    _SKIP_PKG = {"gcc", "gcc-c++", "make", "cmake", "clang", "binutils"}
     flags = []
+    seen = set()
     for pkg in packages:
         name = ""
         if pkg.startswith("*/"):
@@ -48,8 +52,12 @@ def _derive_link_flags(packages: list[str] | None) -> str:
         elif pkg.endswith("-devel") and pkg.startswith("lib"):
             # 传统包名模式：libuuid-devel → uuid
             name = pkg.removesuffix("-devel").removeprefix("lib")
-        if name and name not in _SKIP:
+        elif pkg.startswith("lib") and pkg not in _SKIP_PKG:
+            # 裸包名模式：libuuid → uuid
+            name = pkg.removeprefix("lib")
+        if name and name not in _SKIP and name not in seen:
             flags.append(f"-l{name}")
+            seen.add(name)
     return " ".join(flags)
 
 
@@ -412,6 +420,221 @@ class DockerManager:
                 exit_code=-1, stdout="", stderr=f"容器执行超时 ({timeout}s)",
                 command="bash _caesar_run.sh", duration=duration,
             )
+
+    # ------------------------------------------------------------------
+    # openEuler 源码准备
+    # ------------------------------------------------------------------
+
+    _OE_REPO_DEFAULT = "https://repo.openeuler.org/openEuler-24.03-LTS-SP1"
+    _OE_PREP_TIMEOUT = 1200  # 20 分钟（yum-builddep 可能较慢）
+    _OE_SOURCE_MARKER = ".caesar_oe_ready"  # 成功标记
+
+    def prepare_oe_source(
+        self,
+        package_name: str,
+        workspace_dir: str,
+        repo_base_url: str = "",
+    ) -> str:
+        """从 openEuler 源码仓库下载 src.rpm，在容器中 rpmbuild -bp 打补丁。
+
+        流程:
+          1. yum install <包名>，rpm -q 查询对应的源码包名
+          2. 从 repo 下载 src.rpm
+          3. rpm -i 安装 src.rpm
+          4. yum-builddep 安装构建依赖（rpmbuild -bp %prep 可能需要）
+          5. rpmbuild -bp 解压并应用所有 patch
+          6. 将打补丁后的源码树复制到 /workspace/<pkg>_oe_src/
+
+        Args:
+            package_name: 二进制包名（如 'libuuid'），自动查找对应的源码包
+            workspace_dir: workspace 宿主机目录（需已被容器 -v 挂载）
+            repo_base_url: openEuler 仓库根 URL，留空用默认值
+
+        Returns:
+            宿主机目录路径（含打补丁后的完整源码树）
+
+        Raises:
+            RuntimeError: 任何阶段失败
+        """
+        repo_url = repo_base_url or self._OE_REPO_DEFAULT
+        abs_workspace = os.path.abspath(workspace_dir)
+        dest_name = f"{package_name}_oe_src"
+        host_dest = os.path.join(abs_workspace, dest_name)
+
+        # 幂等：已有成功标记则跳过
+        marker = os.path.join(host_dest, self._OE_SOURCE_MARKER)
+        if os.path.isfile(marker):
+            logger.info(f"[OE-Source] 已存在，跳过: {host_dest}")
+            return host_dest
+
+        # === 确保容器运行 ===
+        container_name = (
+            f"{_CONTAINER_NAME_PREFIX}_{self.test_image.replace(':', '_')}"
+        )
+        inspect = subprocess.run(
+            ["docker", "inspect", container_name],
+            capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
+        )
+        if inspect.returncode != 0:
+            # 需要先 build_image
+            logger.info(
+                f"[OE-Source] 创建容器: {container_name}"
+            )
+            subprocess.run(
+                ["docker", "run", "-d", "--name", container_name,
+                 "-v", f"{abs_workspace}:/workspace",
+                 self.test_image, "sleep", "infinity"],
+                capture_output=True, timeout=30,
+            )
+        else:
+            subprocess.run(
+                ["docker", "start", container_name],
+                capture_output=True, timeout=10,
+            )
+
+        # === 构建容器内脚本 ===
+        script = self._build_oe_prep_script(package_name, repo_url)
+        script_host = os.path.join(abs_workspace, "_caesar_oe_prep.sh")
+        with open(script_host, "w", encoding="utf-8") as f:
+            f.write(script)
+        # VirtioFS sync
+        fd = os.open(script_host, os.O_RDONLY)
+        os.fsync(fd)
+        os.close(fd)
+
+        # === 执行 ===
+        logger.info(
+            f"[OE-Source] 准备源码: {package_name} (repo: {repo_url})"
+        )
+        try:
+            result = subprocess.run(
+                ["docker", "exec", "-w", "/workspace",
+                 container_name, "bash", "_caesar_oe_prep.sh"],
+                capture_output=True, text=True,
+                timeout=self._OE_PREP_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"源码准备超时 ({self._OE_PREP_TIMEOUT}s): {package_name}"
+            ) from None
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(script_host)
+
+        # 打印子进程日志（方便排查）
+        for line in result.stdout.splitlines():
+            logger.info(f"[OE-Source] {line}")
+        if result.stderr.strip():
+            logger.debug(f"[OE-Source] stderr: {result.stderr[:500]}")
+
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"源码准备失败 (exit={result.returncode}): {package_name}\n"
+                f"{result.stderr[:1000]}"
+            )
+
+        # 解析输出，取 OE_SOURCE_READY 行
+        for line in result.stdout.splitlines():
+            if line.startswith("OE_SOURCE_READY="):
+                container_path = line.split("=", 1)[1].strip()
+                rel = container_path.removeprefix("/workspace/")
+                host_path = os.path.join(abs_workspace, rel)
+                logger.info(f"[OE-Source] 源码就绪: {host_path}")
+                return host_path
+
+        raise RuntimeError(
+            f"源码准备完成但未获取到输出路径: {package_name}"
+        )
+
+    @staticmethod
+    def _build_oe_prep_script(package_name: str, repo_url: str) -> str:
+        """生成容器内执行的 rpmbuild -bp 脚本"""
+        return f"""#!/bin/bash
+set -eo pipefail
+
+PKG="{package_name}"
+REPO="{repo_url}"
+DEST="/workspace/${{PKG}}_oe_src"
+MARKER="$DEST/.caesar_oe_ready"
+
+# ── 0. 幂等检查 ──
+if [ -f "$MARKER" ]; then
+    echo "OE_SOURCE_READY=$DEST"
+    exit 0
+fi
+
+# ── 1. 安装基础工具 ──
+echo ">>> 安装 rpmbuild 工具链..."
+yum install -y rpm-build yum-utils dnf-plugins-core 2>/dev/null || true
+
+# ── 2. 安装二进制包（用于查询源码包名） ──
+yum install -y "$PKG" 2>/dev/null || true
+
+# ── 3. 查询源码包名 ──
+#   libuuid → util-linux-2.39.3-8.oe2403sp1.src.rpm
+SRC_RPM=""
+# 优先从已安装包查
+SRC_RPM=$(rpm -q --queryformat '%{{SOURCERPM}}\n' "$PKG" 2>/dev/null | head -1 || true)
+# 回退到 dnf repoquery
+if [ -z "$SRC_RPM" ] || [ "$SRC_RPM" = "(none)" ]; then
+    SRC_RPM=$(dnf repoquery --source "$PKG" 2>/dev/null | head -1 || true)
+fi
+if [ -z "$SRC_RPM" ]; then
+    echo "ERROR: 无法找到 $PKG 对应的源码包" >&2
+    exit 1
+fi
+echo ">>> 源码包: $SRC_RPM"
+
+# ── 4. 推导 spec 名称 ──
+#   util-linux-2.39.3-8.oe2403sp1.src.rpm → util-linux
+SPEC_NAME=$(echo "$SRC_RPM" | sed 's/-[0-9].*//')
+echo ">>> Spec 推导名: $SPEC_NAME"
+
+# ── 5. 下载 src.rpm ──
+SRC_URL="$REPO/source/Packages/$SRC_RPM"
+echo ">>> 下载: $SRC_URL"
+curl -fSL --retry 3 --connect-timeout 30 -o "/tmp/$SRC_RPM" "$SRC_URL"
+
+# ── 6. 安装 src.rpm（→ ~/rpmbuild/SOURCES + SPECS） ──
+rpm -i "/tmp/$SRC_RPM" 2>/dev/null || true
+rm -f "/tmp/$SRC_RPM"
+
+# ── 7. 定位 spec 文件 ──
+SPEC=""
+if [ -f ~/rpmbuild/SPECS/$SPEC_NAME.spec ]; then
+    SPEC=~/rpmbuild/SPECS/$SPEC_NAME.spec
+else
+    SPEC=$(ls ~/rpmbuild/SPECS/*.spec 2>/dev/null | head -1)
+fi
+if [ -z "$SPEC" ]; then
+    echo "ERROR: 未找到 spec 文件" >&2
+    exit 1
+fi
+echo ">>> Spec 文件: $SPEC"
+
+# ── 8. 安装构建依赖（%prep 可能需要 autoconf 等） ──
+echo ">>> 安装构建依赖..."
+yum-builddep -y "$SPEC" 2>/dev/null || true
+
+# ── 9. rpmbuild -bp: 解压 + 应用所有 patch ──
+echo ">>> rpmbuild -bp ..."
+rpmbuild -bp --define '_topdir /root/rpmbuild' "$SPEC"
+
+# ── 10. 定位 BUILD 目录 ──
+BUILD_DIR=$(ls -d /root/rpmbuild/BUILD/*/ 2>/dev/null | head -1)
+if [ -z "$BUILD_DIR" ]; then
+    echo "ERROR: rpmbuild BUILD 目录为空" >&2
+    exit 1
+fi
+echo ">>> BUILD 目录: $BUILD_DIR"
+
+# ── 11. 复制到 /workspace 并写标记 ──
+rm -rf "$DEST"
+cp -a "$BUILD_DIR" "$DEST"
+touch "$MARKER"
+
+echo "OE_SOURCE_READY=$DEST"
+"""
 
     def _build_batch_script(
         self,
