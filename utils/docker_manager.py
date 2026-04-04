@@ -447,7 +447,7 @@ class DockerManager:
           3. rpm -i 安装 src.rpm
           4. yum-builddep 安装构建依赖（rpmbuild -bp %prep 可能需要）
           5. rpmbuild -bp 解压并应用所有 patch
-          6. 将打补丁后的源码树复制到 /workspace/<pkg>_oe_src/
+          6. 将打补丁后的源码树复制到 /workspace/<pkg>/
 
         Args:
             package_name: 二进制包名（如 'libuuid'），自动查找对应的源码包
@@ -462,7 +462,7 @@ class DockerManager:
         """
         repo_url = repo_base_url or self._OE_REPO_DEFAULT
         abs_workspace = os.path.abspath(workspace_dir)
-        dest_name = f"{package_name}_oe_src"
+        dest_name = package_name
         host_dest = os.path.join(abs_workspace, dest_name)
 
         # 幂等：已有成功标记则跳过
@@ -558,7 +558,7 @@ set -eo pipefail
 
 PKG="{package_name}"
 REPO="{repo_url}"
-DEST="/workspace/${{PKG}}_oe_src"
+DEST="/workspace/${{PKG}}"
 MARKER="$DEST/.caesar_oe_ready"
 
 # ── 0. 幂等检查 ──
