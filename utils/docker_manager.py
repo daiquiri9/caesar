@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from constants import (
+    SYS_HEADER_DIRS,
     TEST_DIR_EXCLUDE_PATTERNS,
     TEST_LIB_DIR_NAME,
     TIMEOUT_DOCKER_BUILD,
@@ -42,8 +43,6 @@ def _derive_link_flags(packages: list[str] | None) -> str:
         return ""
     _SKIP = {"glibc", "c", "m", "pthread", "rt", "dl"}  # 编译器自动链接
     _SKIP_PKG = {"gcc", "gcc-c++", "make", "cmake", "clang", "binutils"}
-    # 系统头文件子目录前缀（不是库名，无法静态推导）
-    _SYS_DIRS = {"sys", "linux", "net", "arpa", "bits", "asm", "scsi", "uapi"}
 
     flags = []
     seen = set()
@@ -53,7 +52,7 @@ def _derive_link_flags(packages: list[str] | None) -> str:
             header = pkg[2:]
             first_part = header.split("/")[0].removesuffix(".h")
             # sys/capability.h 等无法静态推导，跳过（由 batch script 动态处理）
-            if first_part not in _SYS_DIRS:
+            if first_part not in SYS_HEADER_DIRS:
                 name = first_part
         elif pkg.endswith("-devel") and pkg.startswith("lib"):
             name = pkg.removesuffix("-devel").removeprefix("lib")
@@ -243,19 +242,17 @@ class DockerManager:
         else:
             scan_dir = workspace_dir
             logger.warning("未传入 project_path，回退扫描整个 workspace")
-        include_flags, source_files = self._discover_workspace(scan_dir, workspace_dir)
+        include_flags = self._discover_workspace(scan_dir, workspace_dir)
 
         if include_flags:
             logger.info(f"自动发现头文件目录: {include_flags}")
-        if source_files:
-            logger.info(f"自动发现源文件: {source_files}")
 
         # 从 -devel 包推导链接 flags（如 libuuid-devel → -luuid）
         link_flags = _derive_link_flags(extra_packages)
 
         # 构建批量执行脚本并写入文件（避免 bash -c 参数过长导致容器启动失败）
         batch_script = self._build_batch_script(
-            test_files, include_flags, source_files, extra_packages,
+            test_files, include_flags, extra_packages,
             link_flags=link_flags,
         )
         script_path = os.path.join(abs_test_dir, "_caesar_run.sh")
@@ -643,13 +640,12 @@ echo "OE_SOURCE_READY=$DEST"
         self,
         test_files: list[dict],
         include_flags: str,
-        source_files: list[str],
         extra_packages: list[str] | None,
         link_flags: str = "",
     ) -> str:
         """构建批量编译+执行的 shell 脚本
 
-        源文件预编译为静态库（一次），每个测试只做链接。
+        yum 安装 -devel 包后动态扫描 .so 推导 link flags，
         每个测试用 subshell + timeout 隔离，一个崩溃不影响其他测试。
         """
         parts: list[str] = []
@@ -669,27 +665,6 @@ echo "OE_SOURCE_READY=$DEST"
                 " | awk '{printf \"-l%s \", $0}')"
             )
 
-        # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
-        lib_name = "_caesar_project.a"
-        if source_files:
-            parts.append("# 预编译项目源文件（逐个编译，记录失败的）")
-            parts.append("_COMPILE_FAILED=''")
-            for src in source_files:
-                basename = os.path.basename(src)
-                parts.append(
-                    f"if ! clang -c {src} {include_flags} -Wall -Wno-error 2>/tmp/_cc_err.txt; then"
-                    f" echo '[WARN] 源文件编译失败: {basename}' >&2;"
-                    f" cat /tmp/_cc_err.txt >&2;"
-                    f" _COMPILE_FAILED=\"$_COMPILE_FAILED {basename}\";"
-                    f" fi"
-                )
-            parts.append(f"ar rcs {lib_name} *.o 2>/dev/null || true")
-            parts.append("rm -f *.o /tmp/_cc_err.txt")
-            parts.append('[ -n "$_COMPILE_FAILED" ] && echo "[WARN] 以下源文件未编入静态库:$_COMPILE_FAILED" >&2')
-            lib_link = lib_name
-        else:
-            lib_link = ""
-
         for tf in test_files:
             filename = tf["filename"]
             file_type = tf.get("type", "c")
@@ -705,9 +680,9 @@ echo "OE_SOURCE_READY=$DEST"
                     f"--checks='{tidy_checks}' "
                     f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
                 )
-                # 编译测试文件并链接静态库
+                # 编译测试文件并链接系统库
                 compile_cmd = (
-                    f"clang -o {basename} {filename} {lib_link} "
+                    f"clang -o {basename} {filename} "
                     f"{include_flags} "
                     f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
                 )
@@ -724,9 +699,7 @@ echo "OE_SOURCE_READY=$DEST"
                     f"echo '{self._MARKER_END} {filename}' $?"
                 )
 
-        # 清理静态库
-        if source_files:
-            parts.append(f"rm -f {lib_name}")
+
 
         return "\n".join(parts) + "\n"
 
@@ -796,19 +769,17 @@ echo "OE_SOURCE_READY=$DEST"
 
         return results
 
-    def _discover_workspace(self, scan_dir: str, workspace_root: str) -> tuple[str, list[str]]:
-        """一次 os.walk 扫描项目目录，收集头文件目录
+    def _discover_workspace(self, scan_dir: str, workspace_root: str) -> str:
+        """一次 os.walk 扫描项目目录，收集头文件目录（-I flags）
 
         不收集 .c 源文件——链接系统 .so（-lcap 等）即可。
-        编译项目源码需要 Makefile 生成的头文件（如 cap_names.h），
-        rpmbuild -bp 只做 %prep 不做 %build，所以源码编译必然失败。
 
         Args:
             scan_dir: 实际扫描的目录（项目目录 or workspace）
             workspace_root: workspace 根目录（容器内映射为 /workspace）
 
         Returns:
-            (include_flags, source_files) — 编译用 -I 参数字符串 + 空列表（保持接口兼容）
+            编译用 -I 参数字符串
         """
         include_dirs: set[str] = set()
 
@@ -827,8 +798,7 @@ echo "OE_SOURCE_READY=$DEST"
                     if f.endswith(".h"):
                         include_dirs.add(f"/workspace/{rel_root}")
 
-        include_flags = " ".join(f"-I {d}" for d in sorted(include_dirs)) if include_dirs else ""
-        return include_flags, []  # 不收集源文件，链接系统 .so
+        return " ".join(f"-I {d}" for d in sorted(include_dirs)) if include_dirs else ""
 
     def cleanup(self):
         """清理测试镜像"""

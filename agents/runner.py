@@ -10,7 +10,7 @@ import os
 import re
 
 from agents.base import BaseAgent
-from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS
+from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS, SYS_HEADER_DIRS
 from llm_client import LLMClient
 from models import RunReport, TestResult
 from utils.docker_manager import DockerManager
@@ -156,10 +156,10 @@ class RunnerAgent(BaseAgent):
         # 注意: sys/X.h, linux/X.h 等不生成 yum provides 模式
         # （yum install '*/sys/capability.h' 会装错包如 dietlibc-devel）
         # 这些头文件由项目的 -devel 包提供，已在 _prepare_image 中处理
-        _SYS_PREFIXES = ("sys/", "linux/", "net/", "arpa/", "bits/", "asm/")
+        _sys_prefixes = tuple(f"{d}/" for d in SYS_HEADER_DIRS)
         deps = set()
         for h in headers:
-            if h not in STANDARD_C_HEADERS and not h.startswith(_SYS_PREFIXES):
+            if h not in STANDARD_C_HEADERS and not h.startswith(_sys_prefixes):
                 deps.add(f"*/{h}")
         return deps
 

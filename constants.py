@@ -25,6 +25,10 @@ ACTIVE_CATEGORIES = ["fun"]
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
 
+# 系统头文件子目录前缀（不是库名，无法从路径推导 -l 参数）
+# 用于 _derive_link_flags 跳过、_analyze_dependencies 过滤
+SYS_HEADER_DIRS = {"sys", "linux", "net", "arpa", "bits", "asm", "scsi", "uapi"}
+
 # ============================================================
 # 测试库
 # ============================================================
