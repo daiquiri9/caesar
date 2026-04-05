@@ -632,6 +632,79 @@
 
 ---
 
+## 2026-04-03 ~ 04-04 Code Review + OE 源码准备 + Fun-Only 策略
+
+**背景**：第 6 轮 code review 后实施最高优先级修复；新增 OE 源码仓库自动获取功能；战略转型为功能用例优先 + 覆盖率感知跳过。
+
+### Code Review H-1~6 修复 (`993cc9b`, `4cfac00`)
+
+| 文件 | 改动 |
+|------|------|
+| `orchestrator.py` | 拆分 180 行 `_review_run_loop` 为 `_review_run_loop` + `_fix_and_merge` |
+| `reviewer.py` | 知识库匹配从手动 `for pattern` 改为导入 `KNOWLEDGE_CODE_MATCHERS` |
+| `knowledge.py` | 新增 `KNOWLEDGE_CODE_MATCHERS` dict，每个 pattern 一个 `callable(content)->bool` |
+| `designer.py` | 修复轮重复加载 knowledge（接口间串行传播） |
+| `constants.py` | 新增 `ACTIVE_CATEGORIES`、`EXISTING_TEST_DIRS` |
+
+### OE 源码准备 (`f163e4e`, `f74bb30`)
+
+- **新增** `DockerManager.prepare_oe_source()`：从 OE 源码仓库下载 src.rpm → `rpmbuild -bp` 解压打补丁 → 返回宿主机源码路径
+- **新增** `_build_oe_prep_script()`：生成容器内执行的脚本（`yum install` → `rpm -q` → `dnf download --source` → `rpm -i` → `yum-builddep` → `rpmbuild -bp`）
+- 输出目录直接用原始包名（`workspace/libcap` 而非 `workspace/libcap_oe_src`）
+
+### Fun-Only + 覆盖跳过 (`51095cf`)
+
+- `constants.py`：`ACTIVE_CATEGORIES = ["fun"]`（阶段一仅功能测试）
+- **新增** `source_reader.scan_existing_test_coverage()`：纯 regex 扫描项目自带测试文件，统计每个接口的调用次数
+- `agents/analyzer.py`：调用 coverage scan，结果写入 `interfaces.json` 的 `existing_coverage` 字段
+- `orchestrator.py`：`call_count >= 2` 的接口跳过 LLM 生成
+- `agents/designer.py` / `reviewer.py` / `report.py`：循环改为 `ACTIVE_CATEGORIES`
+- **效果**：libcap 64 个接口中 26 个（40%）已被自带测试覆盖，直接跳过
+
+---
+
+## 2026-04-04 ~ 04-05 依赖解析全面重构 + LLM 超时修复
+
+**背景**：从 libuuid 切到 libcap 后，编译连环失败。根因链：① rpmbuild -bp 不做 %build，缺 `cap_names.h` 等生成头文件 → 源码编译全败 ② `*/sys/capability.h` 被 yum provides 解析到 `dietlibc-devel` 而非 `libcap-devel` ③ 全量扫描 `rpm -qa '*-devel'` 把 `libthread_db.so` 等垃圾库拉入链接 ④ 代理挂死时 `timeout=300` 只是 read timeout，connect 阶段无限阻塞。
+
+### 放弃源码编译 (`4bcdaa5`)
+
+- `docker_manager.py`：`_discover_workspace` 不再收集 `.c` 源文件，只收集头文件目录
+- 原因：rpmbuild -bp 只做 %prep 不做 %build，项目源码缺 Makefile 生成的头文件，编译必然失败
+- 策略：直接链接系统 `-devel` 包提供的 `.so`
+
+### 头文件路径推导修复 (`b1bee5b`, `6bc9255`)
+
+- `_derive_link_flags`：`sys/` 等路径前缀不再被当成库名推导（`*/sys/capability.h` → 跳过，不推 `-lsys`）
+
+### 通用依赖推导 (`f22a637`, `08a259a`)
+
+- `agents/runner.py`：`_prepare_image` 从项目名推导 `-devel` 包（`libcap → libcap-devel`）
+- `agents/runner.py`：`_analyze_dependencies` 过滤 `sys/`/`linux/` 等子目录（不走 yum provides）
+- `docker_manager.py`：`_DYN_LIBS` 只扫刚安装的包（`rpm -ql {pkg_str}`），不扫所有 `-devel`
+- **删除** `_HEADER_LIB_MAP` 硬编码映射表
+- **效果**：完全通用，不依赖任何手工映射
+
+### /review P1-P3 修复 (`f6c19ed`)
+
+- `constants.py`：新增 `SYS_HEADER_DIRS`（`runner.py` + `docker_manager.py` 共享）
+- `docker_manager.py`：删除 `source_files` 参数 + 静态库编译死代码（-26 行）
+- `_discover_workspace` 返回类型从 `tuple[str, list[str]]` 改为 `str`
+- `_build_batch_script` docstring 更新
+
+### LLM 超时修复 (`db3f790`)
+
+- `constants.py`：`TIMEOUT_LLM_REQUEST = 300` → `TIMEOUT_LLM_CONNECT = 30` + `TIMEOUT_LLM_READ = 300`
+- `llm_client.py`：`timeout=(TIMEOUT_LLM_CONNECT, TIMEOUT_LLM_READ)` 元组
+- **效果**：代理挂死时 30s 内触发重试，不再卡 60+ 分钟
+
+### Bug 模式库 (`b9d7c89`, `f23090c`)
+
+- `docs/bug_patterns.md`：BP-015~018（VirtioFS 同步、LLM 多返回、接口编造、exit_code 解析）
+- `docs/bug_patterns.md`：BP-019~021（timeout 语义、查询范围、路径推导）
+
+---
+
 ## 设计决策备忘
 
 
@@ -672,3 +745,9 @@
 34. **不可测接口过滤**：`undefined reference to '接口名'` 类型失败不重进修复循环，避免无效 token 消耗
 35. **全量验证失败恢复**：失败文件名 → 最长前缀匹配反推接口名 → 从 completed 移除 → 带 prior_feedback 直接修复
 36. **调试脚本保留**：`_caesar_run.sh` 失败时不删除，便于 `docker exec` 复现
+37. **Fun-Only 阶段策略**：`ACTIVE_CATEGORIES = ["fun"]`，初期只生成功能用例；后期加覆盖率导向的 abn 用例
+38. **覆盖率感知跳过**：`scan_existing_test_coverage` 纯 regex 扫描项目自带测试，`call_count >= 2` 的接口跳过 LLM 生成（libcap 40% 接口跳过）
+39. **项目名推导 -devel 包**：`os.path.basename(project_path) + "-devel"` 是最可靠的依赖安装方式，不走 yum provides（避免装错包）
+40. **动态 link flags 限定范围**：`rpm -ql {我们装的包}` 而非 `rpm -qa '*-devel'`，只扫增量不扫全量
+41. **HTTP timeout 元组**：`(connect=30, read=300)` 确保代理层连接失败被快速捕获
+42. **~~静态库预编译~~**（已废弃）：改为直接链接系统 `-devel` 包的 `.so`，因 rpmbuild -bp 不生成 Makefile 产物
