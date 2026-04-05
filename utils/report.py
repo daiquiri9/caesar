@@ -134,16 +134,18 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     lines.append("=" * 60)
     lines.append("")
 
-    # 覆盖率
+    # API 接口覆盖率
     tc = coverage.get("test_cases", {})
     cv = coverage.get("coverage", {})
-    lines.append(f"接口总数:   {coverage.get('total_interfaces', 0)}")
-    for cat_key, cat_label in TEST_CATEGORIES.items():
-        lines.append(f"{cat_key} 用例:   {tc.get(cat_key, 0)}  ({cat_label})")
-    lines.append(f"用例总数:   {tc.get('total', 0)}")
+    total_ifaces = coverage.get('total_interfaces', 0)
     by_caesar = cv.get('covered_by_caesar', cv.get('covered', 0))
     by_project = cv.get('covered_by_project', 0)
-    lines.append(f"覆盖率:     {cv.get('rate', 'N/A')}  "
+
+    lines.append(f"API 接口总数:     {total_ifaces}")
+    for cat_key, cat_label in TEST_CATEGORIES.items():
+        lines.append(f"  {cat_key} 用例:       {tc.get(cat_key, 0)}  ({cat_label})")
+    lines.append(f"  用例总数:       {tc.get('total', 0)}")
+    lines.append(f"API 接口覆盖率:   {cv.get('rate', 'N/A')}  "
                  f"(Caesar {by_caesar} + 项目自带 {by_project})")
     lines.append("")
 
