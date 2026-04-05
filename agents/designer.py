@@ -55,15 +55,15 @@ class DesignerAgent(BaseAgent):
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
         self._valid_interfaces: set[str] = set()
 
-    def run(
+    def fix(
         self,
         interfaces: dict,
         output_dir: str,
-        feedback: list[dict] | None = None,
+        feedback: list[dict],
         structural: dict | None = None,
         project_path: str | None = None,
     ) -> list[dict]:
-        """生成测试用例
+        """根据反馈修复测试用例
 
         Args:
             interfaces: 接口清单
@@ -73,7 +73,7 @@ class DesignerAgent(BaseAgent):
             project_path: 项目源码路径（精准上下文用）
 
         Returns:
-            生成的测试文件信息列表
+            修复后的测试文件信息列表
         """
         self._structural = structural or {}
         self._project_path = project_path or ""
@@ -88,17 +88,10 @@ class DesignerAgent(BaseAgent):
         os.makedirs(output_dir, exist_ok=True)
         self._deploy_libs(output_dir)
 
-        if feedback:
-            # 修复模式：根据反馈修复有问题的用例
-            logger.info(f"[Designer] 修复模式，{len(feedback)} 个问题需要修正")
-            written_files = self._fix_test_cases(
-                project_name, interfaces, feedback, output_dir
-            )
-        else:
-            # 全量生成模式：逐接口、逐类型生成（支持并发）
-            written_files = self._generate_all(
-                project_name, interface_list, output_dir
-            )
+        logger.info(f"[Designer] 修复模式，{len(feedback)} 个问题需要修正")
+        written_files = self._fix_test_cases(
+            project_name, interfaces, feedback, output_dir
+        )
 
         logger.info(f"[Designer] 生成完成，共 {len(written_files)} 个测试文件")
         return written_files
@@ -147,65 +140,6 @@ class DesignerAgent(BaseAgent):
         logger.info(f"[Designer] 接口 {iface_name} 完成，{len(all_written)} 个文件")
         return all_written
 
-    def _generate_all(
-        self, project_name: str, interfaces: list, output_dir: str
-    ) -> list[dict]:
-        """逐接口、逐类型生成所有测试用例（支持并发）"""
-        categories = ACTIVE_CATEGORIES
-        all_written = []
-        all_written_lock = threading.Lock()
-
-        # 构建任务列表
-        tasks = []
-        for iface in interfaces:
-            for cat in categories:
-                tasks.append((iface, cat))
-
-        total = len(tasks)
-        done_count = [0]  # 用列表包裹以便在闭包中修改
-        done_lock = threading.Lock()
-
-        def process_one(iface, cat):
-            """处理单个接口+类型的任务"""
-            iface_name = iface.get("name", "unknown")
-            with done_lock:
-                done_count[0] += 1
-                current = done_count[0]
-            logger.info(
-                f"[Designer] [{current}/{total}] 接口={iface_name} 类型={cat}"
-            )
-            try:
-                written = self._generate_one(
-                    project_name, iface, cat, output_dir
-                )
-                with all_written_lock:
-                    all_written.extend(written)
-            except Exception as e:
-                logger.error(
-                    f"[Designer] 生成失败: {iface_name}/{cat}: {e}"
-                )
-
-        if self.concurrency <= 1:
-            # 串行模式（向后兼容）
-            for iface, cat in tasks:
-                process_one(iface, cat)
-        else:
-            # 并发模式
-            logger.info(f"[Designer] 并发模式，线程数: {self.concurrency}")
-            with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
-                futures = {
-                    executor.submit(process_one, iface, cat): (iface, cat)
-                    for iface, cat in tasks
-                }
-                for future in as_completed(futures):
-                    # 异常已在 process_one 中处理，这里只需等待完成
-                    try:
-                        future.result()
-                    except Exception as e:
-                        iface, cat = futures[future]
-                        logger.error(f"[Designer] 未预期异常: {iface.get('name')}/{cat}: {e}")
-
-        return all_written
 
     def _deploy_libs(self, output_dir: str):
         """将公共测试库文件部署到共享目录 workspace/lib/"""

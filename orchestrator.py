@@ -372,7 +372,6 @@ class Orchestrator:
             self._fix_and_merge(
                 interfaces, structural, prior_feedback, all_test_files,
             )
-            auto_fix_test_dir(self.output_dir)
         else:
             # 首次生成
             try:
@@ -421,7 +420,6 @@ class Orchestrator:
                     self._fix_and_merge(
                         interfaces, structural, issues, all_test_files,
                     )
-                    auto_fix_test_dir(self.output_dir)
                     is_first_gen = False
                     continue
                 else:
@@ -459,7 +457,6 @@ class Orchestrator:
                 self._fix_and_merge(
                     interfaces, structural, failures, all_test_files,
                 )
-                auto_fix_test_dir(self.output_dir)
                 is_first_gen = False
             else:
                 logger.warning(f"接口 {iface_name} 运行修复次数耗尽")
@@ -474,12 +471,13 @@ class Orchestrator:
         feedback: list[dict],
         all_test_files: list[dict],
     ) -> None:
-        """调用 Designer 修复并合并结果到 all_test_files"""
-        fix_files = self.designer.run(
+        """调用 Designer 修复并合并结果到 all_test_files（含 auto_fix）"""
+        fix_files = self.designer.fix(
             interfaces, self.output_dir, feedback=feedback,
             structural=structural, project_path=self.project_path,
         )
         self._merge_test_files(all_test_files, fix_files)
+        auto_fix_test_dir(self.output_dir)
 
     @staticmethod
     def _merge_test_files(all_files: list[dict], new_files: list[dict]):
