@@ -112,3 +112,21 @@
 - **案例**：`671f853` exit_code 永远解析为 -1，即使测试实际通过
 - **防范**：定位标记后用 `find('\n')` 截到行尾再提取，不用固定偏移
 - **检视项**：2d（外部数据的精确解析）
+
+### BP-019: HTTP timeout 单值在代理层不生效
+- **根因**：`requests.post(timeout=300)` 的 timeout 是 read timeout，当代理层 TCP 连接挂死时 connect 阶段无限阻塞，timeout 参数不触发
+- **案例**：`db3f790` 代理断连后每次重试卡 60+ 分钟（5 次重试 = 5 小时），pipeline 看起来像死了
+- **防范**：timeout 改为 `(connect_timeout, read_timeout)` 元组，如 `(30, 300)`，确保代理层连接失败在 30s 内被捕获
+- **检视项**：2d（与 BP-009 互补：BP-009 关注降级触发条件，BP-019 关注 timeout 本身的语义陷阱）
+
+### BP-020: 动态查询范围失控 — 扫全量而非扫增量
+- **根因**：容器内动态推导 link flags 时用 `rpm -qa '*-devel'` 扫描所有已装 devel 包，glibc-devel 的 `libthread_db.so` 等无关库被拉入链接
+- **案例**：`08a259a` `-lthread_db` 有未解析符号 `ps_lsetregs`，导致所有测试编译失败（undefined reference）
+- **防范**：查询范围限定为"刚安装的包"（`rpm -ql {pkg_str}`），不扫系统全量。通用原则：动态查询应限定增量范围，不查全量
+- **检视项**：2f（性能 / 精确性）
+
+### BP-021: 路径前缀不是库名 — 头文件路径推导的语义陷阱
+- **根因**：`*/sys/capability.h` 的 `sys/` 是标准路径前缀不是库名，但代码把第一级目录名当成库名推导 `-lsys`；yum provides `*/sys/capability.h` 解析到 `dietlibc-devel` 而非 `libcap-devel`
+- **案例**：`b1bee5b` 推导出 `-lsys`（不存在的库），`6bc9255` yum 装错包（dietlibc-devel）
+- **防范**：① 系统子目录前缀（sys/linux/net/arpa/bits/asm）集中定义，静态推导时跳过 ② 项目依赖直接从项目名推导 `-devel` 包（`libcap → libcap-devel`），不走 yum provides
+- **检视项**：2c（常量集中管理 — SYS_HEADER_DIRS）
