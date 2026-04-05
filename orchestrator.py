@@ -100,6 +100,7 @@ class Orchestrator:
             1. Analyzer（一次）
             2. 逐接口: Designer → AutoFix → Reviewer → Runner → 提取 knowledge
             3. 全量 Runner 验证
+            4. 全量验证失败 → 失败接口回环修复（最多 MAX_FINAL_RETRIES 次）
 
         Returns:
             是否所有测试全部通过
@@ -182,6 +183,7 @@ class Orchestrator:
                     project_name, iface, interfaces, structural,
                     all_test_files, completed, idx, total,
                     prior_feedback=saved_feedback,
+                    is_retry=(final_round > 0),
                 )
 
                 if passed:
@@ -335,16 +337,19 @@ class Orchestrator:
         interfaces: dict,
         structural: dict,
         all_test_files: list[dict],
-        completed: set[str],
+        completed: set,
         idx: int,
         total: int,
         prior_feedback: list[dict] | None = None,
+        is_retry: bool = False,
     ) -> bool:
         """处理单个接口的完整闭环: 生成 → 审查 → 执行 → 修复
 
         Args:
             prior_feedback: 全量验证失败时保存的错误反馈。
                 有值时跳过初次生成，直接走修复循环。
+            is_retry: 是否是全量验证失败后的回环重试。
+                True 时跳过 LLM 审查（失败是编译/运行错误，不是语义问题）。
 
         Returns:
             该接口是否通过
@@ -388,6 +393,7 @@ class Orchestrator:
         # --- Review + Run 闭环 ---
         return self._review_run_loop(
             iface_name, interface, interfaces, structural, all_test_files,
+            skip_llm_review=is_retry,
         )
 
     def _review_run_loop(
@@ -397,9 +403,10 @@ class Orchestrator:
         interfaces: dict,
         structural: dict,
         all_test_files: list[dict],
+        skip_llm_review: bool = False,
     ) -> bool:
         """Review → Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复）"""
-        is_first_gen = True
+        is_first_gen = not skip_llm_review
         for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
             # Review
             review = self.reviewer.review_interface(
