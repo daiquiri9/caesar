@@ -12,7 +12,6 @@ import time
 
 from constants import (
     TEST_DIR_EXCLUDE_PATTERNS,
-    TEST_FILE_PREFIX,
     TEST_LIB_DIR_NAME,
     TIMEOUT_DOCKER_BUILD,
     TIMEOUT_DOCKER_CLEANUP,
@@ -517,10 +516,10 @@ class DockerManager:
                 capture_output=True, text=True,
                 timeout=self._OE_PREP_TIMEOUT,
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as err:
             raise RuntimeError(
                 f"源码准备超时 ({self._OE_PREP_TIMEOUT}s): {package_name}"
-            )
+            ) from err
         finally:
             with contextlib.suppress(OSError):
                 os.remove(script_host)
@@ -787,17 +786,20 @@ echo "OE_SOURCE_READY=$DEST"
         return results
 
     def _discover_workspace(self, scan_dir: str, workspace_root: str) -> tuple[str, list[str]]:
-        """一次 os.walk 扫描项目目录，同时收集头文件目录和源文件
+        """一次 os.walk 扫描项目目录，收集头文件目录
+
+        不收集 .c 源文件——链接系统 .so（-lcap 等）即可。
+        编译项目源码需要 Makefile 生成的头文件（如 cap_names.h），
+        rpmbuild -bp 只做 %prep 不做 %build，所以源码编译必然失败。
 
         Args:
             scan_dir: 实际扫描的目录（项目目录 or workspace）
             workspace_root: workspace 根目录（容器内映射为 /workspace）
 
         Returns:
-            (include_flags, source_files) — 编译用 -I 参数字符串 + 容器内源文件列表
+            (include_flags, source_files) — 编译用 -I 参数字符串 + 空列表（保持接口兼容）
         """
         include_dirs: set[str] = set()
-        source_files: list[str] = []
 
         for root, _dirs, files in os.walk(scan_dir):
             rel_root = os.path.relpath(root, workspace_root)
@@ -809,16 +811,13 @@ echo "OE_SOURCE_READY=$DEST"
                 or TEST_LIB_DIR_NAME in parts  # 精确匹配路径段，不匹配 "libuuid" 等
             )
 
-            for f in files:
-                if f.endswith(".h"):
-                    container_path = f"/workspace/{rel_root}"
-                    if not skip:
-                        include_dirs.add(container_path)
-                elif f.endswith(".c") and not f.startswith(TEST_FILE_PREFIX) and not skip:
-                    source_files.append(f"/workspace/{rel_root}/{f}")
+            if not skip:
+                for f in files:
+                    if f.endswith(".h"):
+                        include_dirs.add(f"/workspace/{rel_root}")
 
         include_flags = " ".join(f"-I {d}" for d in sorted(include_dirs)) if include_dirs else ""
-        return include_flags, sorted(source_files)
+        return include_flags, []  # 不收集源文件，链接系统 .so
 
     def cleanup(self):
         """清理测试镜像"""
