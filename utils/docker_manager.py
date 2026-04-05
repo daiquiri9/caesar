@@ -40,6 +40,22 @@ def _derive_link_flags(packages: list[str] | None) -> str:
     _SKIP = {"glibc", "c", "m", "pthread", "rt", "dl"}  # 编译器自动链接
     # 不应推导 link flag 的裸包名（工具链 / 非库）
     _SKIP_PKG = {"gcc", "gcc-c++", "make", "cmake", "clang", "binutils"}
+    # 系统子目录下的头文件 → 库名映射（sys/capability.h → cap 等）
+    _HEADER_LIB_MAP = {
+        "capability": "cap",
+        "xattr": "attr",
+        "acl": "acl",
+        "mount": "mount",
+        "swap": "swap",
+        "quota": "quota",
+        "inotify": "inotify",
+        "signalfd": "signalfd",
+        "epoll": "epoll",
+        "securebits": "cap",  # securebits.h 也属于 libcap
+    }
+    # 系统头文件子目录前缀（不是库名）
+    _SYS_DIRS = {"sys", "linux", "net", "arpa", "bits", "asm", "scsi", "uapi"}
+
     flags = []
     seen = set()
     for pkg in packages:
@@ -48,10 +64,12 @@ def _derive_link_flags(packages: list[str] | None) -> str:
             # yum provides 模式：*/uuid.h → uuid, */curl/curl.h → curl
             header = pkg[2:]  # 去掉 */
             first_part = header.split("/")[0].removesuffix(".h")
-            # 跳过系统头文件子目录（sys/, linux/, net/ 等不是库名）
-            if first_part not in ("sys", "linux", "net", "arpa", "bits",
-                                  "asm", "scsi", "uapi"):
+            if first_part not in _SYS_DIRS:
                 name = first_part
+            else:
+                # sys/capability.h → 取文件名部分查映射表
+                basename = header.rsplit("/", 1)[-1].removesuffix(".h")
+                name = _HEADER_LIB_MAP.get(basename, "")
         elif pkg.endswith("-devel") and pkg.startswith("lib"):
             # 传统包名模式：libuuid-devel → uuid
             name = pkg.removesuffix("-devel").removeprefix("lib")
