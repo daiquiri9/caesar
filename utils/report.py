@@ -36,8 +36,9 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
     for cat in ACTIVE_CATEGORIES:
         cat_counts[cat] = sum(1 for f in test_files if f"_{cat}." in f)
 
-    # 按接口检查覆盖率（用接口名匹配文件名）
-    covered = []
+    # 按接口检查覆盖率
+    covered_by_caesar = []   # Caesar 生成的测试覆盖
+    covered_by_project = []  # 项目自带测试覆盖（跳过生成的）
     uncovered = []
 
     for iface in interface_list:
@@ -50,10 +51,17 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
         }
 
         if all(has_cats.values()):
-            covered.append(iface_name)
+            covered_by_caesar.append(iface_name)
         else:
-            missing = [cat for cat, has in has_cats.items() if not has]
-            uncovered.append({"name": iface_name, "missing": missing})
+            # 检查是否被项目自带测试覆盖
+            existing_cov = iface.get("existing_coverage")
+            if existing_cov and existing_cov.get("call_count", 0) >= 2:
+                covered_by_project.append(iface_name)
+            else:
+                missing = [cat for cat, has in has_cats.items() if not has]
+                uncovered.append({"name": iface_name, "missing": missing})
+
+    total_covered = len(covered_by_caesar) + len(covered_by_project)
 
     report = {
         "timestamp": datetime.now().isoformat(),
@@ -63,9 +71,11 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
             "total": sum(cat_counts.values()),
         },
         "coverage": {
-            "covered": len(covered),
+            "covered": total_covered,
+            "covered_by_caesar": len(covered_by_caesar),
+            "covered_by_project": len(covered_by_project),
             "uncovered": len(uncovered),
-            "rate": f"{len(covered) / total * 100:.1f}%" if total > 0 else "N/A",
+            "rate": f"{total_covered / total * 100:.1f}%" if total > 0 else "N/A",
         },
         "uncovered_details": uncovered,
     }
@@ -131,7 +141,10 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     for cat_key, cat_label in TEST_CATEGORIES.items():
         lines.append(f"{cat_key} 用例:   {tc.get(cat_key, 0)}  ({cat_label})")
     lines.append(f"用例总数:   {tc.get('total', 0)}")
-    lines.append(f"覆盖率:     {cv.get('rate', 'N/A')}")
+    by_caesar = cv.get('covered_by_caesar', cv.get('covered', 0))
+    by_project = cv.get('covered_by_project', 0)
+    lines.append(f"覆盖率:     {cv.get('rate', 'N/A')}  "
+                 f"(Caesar {by_caesar} + 项目自带 {by_project})")
     lines.append("")
 
     if run_report:
