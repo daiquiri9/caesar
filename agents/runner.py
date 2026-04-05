@@ -44,7 +44,7 @@ class RunnerAgent(BaseAgent):
 
         # 1. 确保测试镜像就绪
         if not self._image_ready:
-            self._prepare_image(test_dir, test_files)
+            self._prepare_image(test_dir, test_files, project_path)
 
         # 2. 筛选可执行文件（排除 .md 文件）
         executable_files = [
@@ -92,13 +92,22 @@ class RunnerAgent(BaseAgent):
 
         return result
 
-    def _prepare_image(self, test_dir: str, test_files: list[dict]):
+    def _prepare_image(self, test_dir: str, test_files: list[dict],
+                       project_path: str | None = None):
         """准备测试镜像（识别依赖并构建）"""
         # 收集项目特定依赖（运行时安装，不烘焙到镜像）
         all_deps = set()
         for tf in test_files:
             deps = tf.get("dependencies", [])
             all_deps.update(deps)
+
+        # 从项目名推导 -devel 包（最可靠的方式）
+        # libcap → libcap-devel, libuuid → libuuid-devel
+        if project_path:
+            project_name = os.path.basename(os.path.abspath(project_path))
+            devel_pkg = f"{project_name}-devel"
+            all_deps.add(devel_pkg)
+            logger.info(f"[Runner] 项目依赖: {devel_pkg}")
 
         logger.info("[Runner] 分析测试依赖...")
         extra_deps = self._analyze_dependencies(test_dir, test_files)
@@ -144,9 +153,13 @@ class RunnerAgent(BaseAgent):
             headers.update(include_re.findall(content))
 
         # 过滤：标准 C/POSIX 头文件 + 项目自身头文件（用引号 include）
+        # 注意: sys/X.h, linux/X.h 等不生成 yum provides 模式
+        # （yum install '*/sys/capability.h' 会装错包如 dietlibc-devel）
+        # 这些头文件由项目的 -devel 包提供，已在 _prepare_image 中处理
+        _SYS_PREFIXES = ("sys/", "linux/", "net/", "arpa/", "bits/", "asm/")
         deps = set()
         for h in headers:
-            if h not in STANDARD_C_HEADERS:
+            if h not in STANDARD_C_HEADERS and not h.startswith(_SYS_PREFIXES):
                 deps.add(f"*/{h}")
         return deps
 

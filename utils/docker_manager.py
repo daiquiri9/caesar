@@ -28,32 +28,21 @@ _CONTAINER_NAME_PREFIX = "caesar_runner"
 
 
 def _derive_link_flags(packages: list[str] | None) -> str:
-    """从依赖列表推导链接 flags
+    """从依赖列表推导链接 flags（静态部分）
 
     支持三种格式：
-    - yum provides: '*/uuid.h' → -luuid
+    - yum provides: '*/uuid.h' → -luuid（仅直接头文件，不含 sys/ 等子目录）
     - devel 包名: 'libuuid-devel' → -luuid
     - 裸包名:     'libuuid' → -luuid
+
+    sys/ 等子目录下的头文件无法静态推导（capability.h → cap 没有规律），
+    由 _build_batch_script 在容器内 yum install 后动态解析。
     """
     if not packages:
         return ""
     _SKIP = {"glibc", "c", "m", "pthread", "rt", "dl"}  # 编译器自动链接
-    # 不应推导 link flag 的裸包名（工具链 / 非库）
     _SKIP_PKG = {"gcc", "gcc-c++", "make", "cmake", "clang", "binutils"}
-    # 系统子目录下的头文件 → 库名映射（sys/capability.h → cap 等）
-    _HEADER_LIB_MAP = {
-        "capability": "cap",
-        "xattr": "attr",
-        "acl": "acl",
-        "mount": "mount",
-        "swap": "swap",
-        "quota": "quota",
-        "inotify": "inotify",
-        "signalfd": "signalfd",
-        "epoll": "epoll",
-        "securebits": "cap",  # securebits.h 也属于 libcap
-    }
-    # 系统头文件子目录前缀（不是库名）
+    # 系统头文件子目录前缀（不是库名，无法静态推导）
     _SYS_DIRS = {"sys", "linux", "net", "arpa", "bits", "asm", "scsi", "uapi"}
 
     flags = []
@@ -61,20 +50,14 @@ def _derive_link_flags(packages: list[str] | None) -> str:
     for pkg in packages:
         name = ""
         if pkg.startswith("*/"):
-            # yum provides 模式：*/uuid.h → uuid, */curl/curl.h → curl
-            header = pkg[2:]  # 去掉 */
+            header = pkg[2:]
             first_part = header.split("/")[0].removesuffix(".h")
+            # sys/capability.h 等无法静态推导，跳过（由 batch script 动态处理）
             if first_part not in _SYS_DIRS:
                 name = first_part
-            else:
-                # sys/capability.h → 取文件名部分查映射表
-                basename = header.rsplit("/", 1)[-1].removesuffix(".h")
-                name = _HEADER_LIB_MAP.get(basename, "")
         elif pkg.endswith("-devel") and pkg.startswith("lib"):
-            # 传统包名模式：libuuid-devel → uuid
             name = pkg.removesuffix("-devel").removeprefix("lib")
         elif pkg.startswith("lib") and pkg not in _SKIP_PKG:
-            # 裸包名模式：libuuid → uuid
             name = pkg.removeprefix("lib")
         if name and name not in _SKIP and name not in seen:
             flags.append(f"-l{name}")
@@ -670,11 +653,25 @@ echo "OE_SOURCE_READY=$DEST"
         每个测试用 subshell + timeout 隔离，一个崩溃不影响其他测试。
         """
         parts: list[str] = []
+        parts.append("_DYN_LIBS=''")
 
-        # 安装额外依赖（仅 1 次）
+        # 安装额外依赖（仅 1 次）+ 动态推导 link flags
         if extra_packages:
             pkg_str = " ".join(extra_packages)
             parts.append(f"{_YUM_INSTALL_CMD} {pkg_str} > /dev/null 2>&1")
+            # 动态推导：从 yum 刚装的 -devel 包中扫描 .so，提取 -lXXX
+            # 完全通用，不需要任何映射表
+            # rpm -qa '*-devel' 列出所有已装 devel 包
+            # rpm -ql 列出每个包的文件，过滤 .so 结尾的（不含版本号）
+            # basename 取文件名，sed 去掉 lib 前缀和 .so 后缀 → 库名
+            parts.append(
+                "_DYN_LIBS=$(rpm -qa '*-devel' 2>/dev/null"
+                " | xargs -r rpm -ql 2>/dev/null"
+                " | grep -E '/lib(64)?/lib[^/]+\\.so$'"
+                " | xargs -r -n1 basename"
+                " | sed 's/^lib//;s/\\.so$//' | sort -u"
+                " | awk '{printf \"-l%s \", $0}')"
+            )
 
         # 预编译项目源文件为静态库（仅 1 次，所有测试共享）
         lib_name = "_caesar_project.a"
@@ -716,7 +713,7 @@ echo "OE_SOURCE_READY=$DEST"
                 compile_cmd = (
                     f"clang -o {basename} {filename} {lib_link} "
                     f"{include_flags} "
-                    f"-Wall -Wno-error -lpthread {link_flags}"
+                    f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
                 )
                 parts.append(
                     f"({compile_cmd} 2>&1 || "
