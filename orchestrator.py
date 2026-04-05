@@ -139,101 +139,117 @@ class Orchestrator:
         interface_list = interfaces.get("interfaces", [])
         project_name = interfaces.get("project", self.project_name)
 
-        # === 阶段 2: 逐接口闭环 ===
+        # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
+        MAX_FINAL_RETRIES = 2  # 全量验证失败后最多回环修复次数
         completed = set(state.get("completed_interfaces", []))
         all_test_files = state.get("test_files", [])
 
-        total = len(interface_list)
-        for idx, iface in enumerate(interface_list, 1):
-            iface_name = iface.get("name", "unknown")
-            if iface_name in completed:
-                logger.info(f"[{idx}/{total}] 接口 {iface_name}: 已完成，跳过")
-                continue
+        for final_round in range(MAX_FINAL_RETRIES + 1):
+            # --- 阶段 2: 逐接口闭环 ---
+            total = len(interface_list)
+            for idx, iface in enumerate(interface_list, 1):
+                iface_name = iface.get("name", "unknown")
+                if iface_name in completed:
+                    logger.info(f"[{idx}/{total}] 接口 {iface_name}: 已完成，跳过")
+                    continue
 
-            # 自带测试已覆盖 → 跳过生成
-            existing_cov = iface.get("existing_coverage")
-            if existing_cov and existing_cov.get("call_count", 0) >= 2:
-                cov_files = existing_cov.get("test_files", [])
-                logger.info(
-                    f"[{idx}/{total}] 接口 {iface_name}: "
-                    f"自带测试已覆盖 ({existing_cov['call_count']} 次调用, "
-                    f"{len(cov_files)} 个文件)，跳过"
+                # 自带测试已覆盖 → 跳过生成
+                existing_cov = iface.get("existing_coverage")
+                if existing_cov and existing_cov.get("call_count", 0) >= 2:
+                    cov_files = existing_cov.get("test_files", [])
+                    logger.info(
+                        f"[{idx}/{total}] 接口 {iface_name}: "
+                        f"自带测试已覆盖 ({existing_cov['call_count']} 次调用, "
+                        f"{len(cov_files)} 个文件)，跳过"
+                    )
+                    completed.add(iface_name)
+                    continue
+
+                logger.info("")
+                logger.info("=" * 40)
+                logger.info(f"[{idx}/{total}] 接口: {iface_name}")
+                logger.info("=" * 40)
+
+                # 从 state 中提取该接口的已有 feedback（全量验证失败时保存的）
+                saved_feedback = [
+                    f for f in state.get("feedback", [])
+                    if f.get("file", f.get("filename", "")).startswith(
+                        f"test_{sanitize_name(iface_name)}_"
+                    )
+                ]
+
+                passed = self._process_one_interface(
+                    project_name, iface, interfaces, structural,
+                    all_test_files, completed, idx, total,
+                    prior_feedback=saved_feedback,
                 )
-                completed.add(iface_name)
-                continue
 
+                if passed:
+                    completed.add(iface_name)
+                else:
+                    logger.warning(f"接口 {iface_name} 未通过，继续下一个")
+                    completed.add(iface_name)  # 标记为已处理，避免死循环
+
+                # 保存进度
+                self._save_state({
+                    "interfaces": interfaces,
+                    "current_round": 0,
+                    "phase": "per_interface",
+                    "completed_interfaces": list(completed),
+                    "test_files": all_test_files,
+                })
+
+            # --- 阶段 3: 全量 Runner 验证 ---
             logger.info("")
-            logger.info("=" * 40)
-            logger.info(f"[{idx}/{total}] 接口: {iface_name}")
-            logger.info("=" * 40)
+            logger.info("=" * 60)
+            logger.info(f"阶段 3: 全量 Runner 验证 (第 {final_round + 1} 次)")
+            logger.info("=" * 60)
 
-            # 从 state 中提取该接口的已有 feedback（全量验证失败时保存的）
-            saved_feedback = [
-                f for f in state.get("feedback", [])
-                if f.get("file", f.get("filename", "")).startswith(
-                    f"test_{sanitize_name(iface_name)}_"
-                )
-            ]
+            try:
+                auto_fix_test_dir(self.output_dir)
+                run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
+            except RuntimeError as e:
+                logger.error(f"Runner 执行失败: {e}")
+                self._save_state({
+                    "interfaces": interfaces,
+                    "phase": PHASE_RUNNER_ERROR,
+                    "completed_interfaces": list(completed),
+                    "test_files": all_test_files,
+                    "feedback": [{"type": "infra_error", "detail": str(e)}],
+                })
+                raise
 
-            passed = self._process_one_interface(
-                project_name, iface, interfaces, structural,
-                all_test_files, completed, idx, total,
-                prior_feedback=saved_feedback,
-            )
+            if run_result["status"] != "fail":
+                break  # 全部通过，跳出循环
 
-            if passed:
-                completed.add(iface_name)
-            else:
-                logger.warning(f"接口 {iface_name} 未通过，继续下一个")
-                completed.add(iface_name)  # 标记为已处理，避免死循环
-
-            # 保存进度
-            self._save_state({
-                "interfaces": interfaces,
-                "current_round": 0,
-                "phase": "per_interface",
-                "completed_interfaces": list(completed),
-                "test_files": all_test_files,
-            })
-
-        # === 阶段 3: 全量 Runner 验证 ===
-        logger.info("")
-        logger.info("=" * 60)
-        logger.info("阶段 3: 全量 Runner 验证")
-        logger.info("=" * 60)
-
-        try:
-            auto_fix_test_dir(self.output_dir)
-            run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
-        except RuntimeError as e:
-            logger.error(f"Runner 执行失败: {e}")
-            self._save_state({
-                "interfaces": interfaces,
-                "phase": PHASE_RUNNER_ERROR,
-                "completed_interfaces": list(completed),
-                "test_files": all_test_files,
-                "feedback": [{"type": "infra_error", "detail": str(e)}],
-            })
-            raise
-
-        if run_result["status"] == "fail":
             failures = run_result.get("failures", [])
             logger.warning(
                 f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
             )
-            self._accumulate_knowledge(failures, "runner_final", 0)
+            self._accumulate_knowledge(failures, "runner_final", final_round)
 
-            # 从失败文件名反推接口名，将其从 completed 移除以便下次重跑修复
+            # 从失败文件名反推接口名，将其从 completed 移除
             failed_interfaces = self._map_failures_to_interfaces(
                 failures, interface_list
             )
-            if failed_interfaces:
+
+            if failed_interfaces and final_round < MAX_FINAL_RETRIES:
                 completed -= failed_interfaces
+                # 将失败信息保存到 state.feedback，供回环修复时使用
+                state["feedback"] = failures
+                logger.info(
+                    f"全量验证失败，回环修复 {len(failed_interfaces)} 个接口: "
+                    f"{failed_interfaces}"
+                )
+                continue  # 回到阶段 2 只修失败接口
+
+            # 最后一轮仍有失败，保存并退出
+            if failed_interfaces:
                 logger.info(
                     f"以下接口将在下次运行时重新进入修复循环: {failed_interfaces}"
                 )
+                completed -= failed_interfaces
 
-            # 生成报告但标记未全部通过
             self._generate_final_report(interfaces, all_test_files, run_result)
             self._save_state({
                 "interfaces": interfaces,
