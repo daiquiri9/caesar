@@ -16,7 +16,8 @@ import requests
 from constants import (
     LLM_FALLBACK_RECOVERY_SECONDS,
     LLM_FALLBACK_TIMEOUT_THRESHOLD,
-    TIMEOUT_LLM_REQUEST,
+    TIMEOUT_LLM_CONNECT,
+    TIMEOUT_LLM_READ,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,7 +168,7 @@ class LLMClient:
                     ep.api_url,
                     headers=headers,
                     json=payload,
-                    timeout=TIMEOUT_LLM_REQUEST,
+                    timeout=(TIMEOUT_LLM_CONNECT, TIMEOUT_LLM_READ),
                 )
                 resp.raise_for_status()
                 data = resp.json()
