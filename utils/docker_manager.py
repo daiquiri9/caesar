@@ -659,14 +659,10 @@ echo "OE_SOURCE_READY=$DEST"
         if extra_packages:
             pkg_str = " ".join(extra_packages)
             parts.append(f"{_YUM_INSTALL_CMD} {pkg_str} > /dev/null 2>&1")
-            # 动态推导：从 yum 刚装的 -devel 包中扫描 .so，提取 -lXXX
-            # 完全通用，不需要任何映射表
-            # rpm -qa '*-devel' 列出所有已装 devel 包
-            # rpm -ql 列出每个包的文件，过滤 .so 结尾的（不含版本号）
-            # basename 取文件名，sed 去掉 lib 前缀和 .so 后缀 → 库名
+            # 动态推导：从刚安装的包中扫描 .so，提取 -lXXX 作为兜底
+            # 只查我们安装的包，不扫所有 -devel（避免 glibc-devel 的垃圾库如 libthread_db）
             parts.append(
-                "_DYN_LIBS=$(rpm -qa '*-devel' 2>/dev/null"
-                " | xargs -r rpm -ql 2>/dev/null"
+                f"_DYN_LIBS=$(rpm -ql {pkg_str} 2>/dev/null"
                 " | grep -E '/lib(64)?/lib[^/]+\\.so$'"
                 " | xargs -r -n1 basename"
                 " | sed 's/^lib//;s/\\.so$//' | sort -u"
