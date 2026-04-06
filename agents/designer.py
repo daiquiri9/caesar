@@ -20,6 +20,7 @@ from agents.base import BaseAgent
 from constants import (
     ACTIVE_CATEGORIES,
     DEFAULT_CONCURRENCY,
+    INTERFACE_TYPE_CLI,
     TEST_CATEGORIES,
     TEST_CATEGORY_KEYS,
     TEST_LIB_FILES,
@@ -227,6 +228,25 @@ class DesignerAgent(BaseAgent):
 
 {iface_text}
 """
+        # CLI 接口：注入命令行测试策略
+        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+        if is_cli:
+            cmd = interface.get("command", iface_name)
+            usage = interface.get("usage", "")
+            user_message += f"""
+## CLI 测试策略
+
+这是一个**命令行工具** `{cmd}`，不是 C 库 API。测试必须使用 **Shell 脚本 (.sh)**。
+
+用法: {usage}
+
+测试要点:
+- 验证正常用法的 exit code (0) 和 stdout 输出
+- 验证选项组合的行为（每个选项至少测一次）
+- 验证错误用法的 exit code (非0) 和 stderr 错误信息
+- 使用临时文件/目录作为测试数据，测试结束后清理
+- 不要测试需要 root 权限的操作（除非明确标注）
+"""
         # 精准上下文注入
         if self._structural and self._project_path:
             ctx = build_interface_context(iface_name, self._structural, self._project_path)
@@ -252,7 +272,7 @@ class DesignerAgent(BaseAgent):
    - 预期结果
    - 为什么这个测试点有价值
 5. **用例类型**: {cat_desc.get(category, category)} ({category})
-6. **建议实现方式**: C 代码(.c) 还是 Shell 脚本(.sh)，以及原因
+6. **建议实现方式**: {"Shell 脚本 (.sh) — 这是命令行工具测试" if is_cli else "C 代码(.c) 还是 Shell 脚本(.sh)，以及原因"}
 
 用例编号: test_{safe_name}_{category}.001
 
@@ -308,7 +328,27 @@ class DesignerAgent(BaseAgent):
 5. 用例编号: test_{safe_name}_{category}.001
 6. 必须覆盖上面测试设计方案中列出的所有测试点
 7. 每个测试点对应设计方案中的一个步骤
+"""
+        # CLI 接口：强制 .sh + CLI 测试规范
+        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+        if is_cli:
+            cmd = interface.get("command", iface_name)
+            user_message += f"""
+## CLI 测试规范
 
+**必须使用 Shell 脚本 (.sh)**，不要用 C 代码。命令名: `{cmd}`
+
+测试模式:
+- 用 `assert_ok` 验证正常执行（exit code 0）
+- 用 `assert_fail` 验证错误输入（exit code 非0）
+- 用 `assert_contains` 验证 stdout/stderr 包含预期内容
+- 用临时目录 `$(mktemp -d)` 隔离测试数据
+- 测试结束前 `rm -rf "$tmpdir"` 清理
+"""
+        else:
+            is_cli = False
+        code_type_hint = "sh" if is_cli else "sh 或 c"
+        user_message += f"""
 请返回 JSON:
 ```json
 {{
@@ -318,7 +358,7 @@ class DesignerAgent(BaseAgent):
       "category": "{category}",
       "interface": "{iface_name}",
       "description": "{cat_desc.get(category, category)}",
-      "code_type": "sh 或 c",
+      "code_type": "{code_type_hint}",
       "code_content": "完整的可执行代码"
     }}
   ]

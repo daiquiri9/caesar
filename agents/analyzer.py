@@ -1,18 +1,14 @@
-"""Analyzer Agent
-
-分析 C 项目源码，提取所有对外接口。
-结合 tree-sitter 结构化解析和 LLM 语义理解。
-"""
-
 import json
 import logging
 import os
 
 from agents.base import BaseAgent
-from constants import LLM_MAX_SOURCE_FILES, LLM_MAX_TOTAL_CHARS
+from constants import INTERFACE_TYPE_CLI, LLM_MAX_SOURCE_FILES, LLM_MAX_TOTAL_CHARS
 from llm_client import LLMClient
 from models import InterfaceCatalog, InterfaceInfo, schema_example
 from utils.source_reader import (
+    detect_cli_tools,
+    extract_cli_source_context,
     extract_interfaces_structural,
     get_project_summary,
     read_project,
@@ -108,6 +104,21 @@ class AnalyzerAgent(BaseAgent):
             # 覆盖信息变更后重新保存
             with open(output_path, "w", encoding="utf-8") as f:
                 json.dump(interfaces, f, ensure_ascii=False, indent=2)
+        # 9. CLI 工具检测 + 接口提取
+        cli_tools = detect_cli_tools(structural)
+        if cli_tools:
+            cli_interfaces = self._extract_cli_interfaces(
+                project_path, project_name, cli_tools
+            )
+            if cli_interfaces:
+                interfaces["interfaces"].extend(cli_interfaces)
+                logger.info(
+                    f"[Analyzer] CLI 接口追加 {len(cli_interfaces)} 个，"
+                    f"总计 {len(interfaces['interfaces'])} 个接口"
+                )
+                # 重新保存
+                with open(output_path, "w", encoding="utf-8") as f:
+                    json.dump(interfaces, f, ensure_ascii=False, indent=2)
 
         return interfaces
 
@@ -224,3 +235,87 @@ class AnalyzerAgent(BaseAgent):
                 parts.append(f"  - `{e.get('name', '')}`")
 
         return "\n".join(parts)
+
+    def _extract_cli_interfaces(
+        self,
+        project_path: str,
+        project_name: str,
+        cli_tools: list[dict],
+    ) -> list[dict]:
+        """从 CLI 工具源码提取命令行接口
+
+        1. 提取每个工具的 getopt/long_options 代码片段
+        2. 发给 LLM 结构化提取选项
+        3. 转换为 InterfaceInfo 格式
+
+        Args:
+            project_path: 项目根目录
+            project_name: 项目名
+            cli_tools: detect_cli_tools 返回的工具列表
+
+        Returns:
+            CLI 接口 dict 列表（可直接追加到 interfaces["interfaces"]）
+        """
+        # 收集所有工具的源码上下文
+        contexts = []
+        for tool in cli_tools:
+            ctx = extract_cli_source_context(project_path, tool)
+            if ctx:
+                contexts.append(ctx)
+
+        if not contexts:
+            logger.warning("[Analyzer] CLI 工具源码中未找到 getopt 定义")
+            return []
+
+        # 加载 CLI 分析 prompt
+        cli_prompt = self._load_prompt("analyzer_cli.md")
+        user_message = (
+            f"请分析以下 C 项目 `{project_name}` 的命令行工具源码，"
+            f"提取所有 CLI 接口。\n\n"
+            + "\n\n".join(contexts)
+        )
+
+        logger.info(f"[Analyzer] 调用 LLM 提取 {len(cli_tools)} 个 CLI 接口...")
+        try:
+            raw = self.llm.chat_json(
+                [
+                    {"role": "system", "content": cli_prompt},
+                    {"role": "user", "content": user_message},
+                ]
+            )
+        except Exception as e:
+            logger.error(f"[Analyzer] CLI 接口提取失败: {e}")
+            return []
+
+        # LLM 可能返回 list 或 {"interfaces": list}
+        if isinstance(raw, list):
+            cli_list = raw
+        else:
+            cli_list = raw.get("interfaces", raw.get("tools", []))
+
+        # 转换为标准格式
+        results = []
+        for cli in cli_list:
+            if not isinstance(cli, dict):
+                continue
+            iface = {
+                "name": cli.get("name", ""),
+                "type": INTERFACE_TYPE_CLI,
+                "command": cli.get("command", cli.get("name", "")),
+                "description": cli.get("description", ""),
+                "usage": cli.get("usage", ""),
+                "options": cli.get("options", []),
+                "subcommands": cli.get("subcommands", []),
+            }
+            # 从 cli_tools 找到对应的源文件
+            for tool in cli_tools:
+                if tool["name"] == iface["name"]:
+                    iface["file"] = tool["source"]
+                    break
+            results.append(iface)
+
+        logger.info(
+            f"[Analyzer] CLI 接口提取完成: "
+            f"{', '.join(r['name'] for r in results)}"
+        )
+        return results

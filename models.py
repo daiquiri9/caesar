@@ -76,22 +76,38 @@ def schema_example(cls: type) -> dict:
 # ============================================================
 @dataclass
 class InterfaceInfo:
-    """单个接口信息"""
+    """单个接口信息
+
+    type 字段区分接口类型：
+    - "api": C 库函数（默认），测试生成 .c 文件
+    - "cli": 命令行工具，测试生成 .sh 文件
+    """
     name: str
+    type: str = "api"           # "api" | "cli"
     file: str = ""
     params: list[dict] = field(default_factory=list)
     return_type: str = ""
     description: str = ""
+    # CLI 专用字段
+    command: str = ""           # 实际命令名（如 getfattr）
+    options: list[dict] = field(default_factory=list)      # [{"flag": "-n", "long": "--name", "arg": "name", "desc": "..."}]
+    subcommands: list[str] = field(default_factory=list)   # 子命令列表
+    usage: str = ""             # 用法摘要
 
     @classmethod
     def from_dict(cls, d: dict) -> InterfaceInfo:
         _warn_dropped_fields(cls, d)
         return cls(
             name=d.get("name", "unknown"),
+            type=d.get("type", "api"),
             file=d.get("file", ""),
             params=d.get("params", []),
             return_type=d.get("return_type", ""),
             description=d.get("description", ""),
+            command=d.get("command", ""),
+            options=d.get("options", []),
+            subcommands=d.get("subcommands", []),
+            usage=d.get("usage", ""),
         )
 
 

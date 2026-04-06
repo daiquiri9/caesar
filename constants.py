@@ -22,8 +22,15 @@ TEST_CATEGORY_KEYS = list(TEST_CATEGORIES.keys())
 # 当前生效的用例类型（阶段一: 仅功能测试；后期加入覆盖率导向的 abn）
 ACTIVE_CATEGORIES = ["fun"]
 
+# 接口类型
+INTERFACE_TYPE_API = "api"
+INTERFACE_TYPE_CLI = "cli"
+
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
+
+# CLI 工具源码常见目录名（含 main() 的可执行程序源码）
+CLI_TOOL_DIRS = {"tools", "src", "bin", "cmd", "app"}
 
 # 系统头文件子目录前缀（不是库名，无法从路径推导 -l 参数）
 # 用于 _derive_link_flags 跳过、_analyze_dependencies 过滤

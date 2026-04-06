@@ -511,6 +511,138 @@ def extract_interfaces_structural(project_path: str) -> dict:
     return result
 
 
+def detect_cli_tools(structural: dict) -> list[dict]:
+    """从 tree-sitter 结构化数据中检测 CLI 工具
+
+    查找包含 main() 函数的 .c 文件（排除 test/example 目录）。
+
+    Args:
+        structural: extract_interfaces_structural 返回的结构化数据
+
+    Returns:
+        CLI 工具列表: [{"name": "attr", "source": "tools/attr.c"}, ...]
+    """
+    from constants import NON_LIB_DIRS
+
+    tools = []
+    seen_names = set()
+
+    for func in structural.get("all_functions", []):
+        if func.get("name") != "main":
+            continue
+        fpath = func.get("file", "")
+        parts = set(fpath.replace("\\", "/").split("/"))
+        # 排除测试/示例目录
+        if parts & NON_LIB_DIRS:
+            continue
+        # 命令名 = 文件名去 .c
+        cmd_name = os.path.splitext(os.path.basename(fpath))[0]
+        if cmd_name in seen_names:
+            continue
+        seen_names.add(cmd_name)
+        tools.append({"name": cmd_name, "source": fpath})
+
+    if tools:
+        logger.info(
+            f"检测到 {len(tools)} 个 CLI 工具: "
+            f"{', '.join(t['name'] for t in tools)}"
+        )
+    return tools
+
+
+def extract_cli_source_context(project_path: str, tool: dict) -> str:
+    """提取 CLI 工具的选项定义代码片段
+
+    从工具源文件中提取 getopt/getopt_long 调用、long_options 数组、
+    switch-case 分支、usage/help 字符串等，供 LLM 结构化提取 CLI 接口。
+
+    Args:
+        project_path: 项目根目录
+        tool: detect_cli_tools 返回的单个工具 dict
+
+    Returns:
+        格式化的代码片段文本
+    """
+    filepath = os.path.join(project_path, tool["source"])
+    try:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except Exception as e:
+        logger.warning(f"读取 CLI 工具源码失败 ({tool['source']}): {e}")
+        return ""
+
+    lines = content.split("\n")
+    snippets = []
+
+    # 提取 getopt 相关行的上下文
+    for i, line in enumerate(lines):
+        # getopt / getopt_long 调用
+        if re.search(r'\bgetopt(_long)?\s*\(', line):
+            start = max(0, i - 2)
+            end = min(len(lines), i + 3)
+            snippets.append(("getopt 调用", start, end))
+
+        # CMD_LINE_OPTIONS / CMD_LINE_SPEC 宏定义
+        if re.search(r'#define\s+CMD_LINE', line):
+            snippets.append(("选项宏定义", i, min(len(lines), i + 1)))
+
+        # long_options 结构体数组
+        if re.search(r'(long_options|longopts|long_opts)\s*\[\s*\]', line):
+            # 读到数组结尾
+            end = i + 1
+            while end < len(lines) and '}' not in lines[end - 1]:
+                end += 1
+                if end - i > 50:  # 安全限制
+                    break
+            snippets.append(("长选项数组", i, min(len(lines), end + 1)))
+
+        # switch/case 选项处理（getopt 返回值的 case）
+        if re.search(r"case\s+'[a-zA-Z]'", line):
+            start = max(0, i - 1)
+            end = min(len(lines), i + 4)
+            snippets.append(("选项处理", start, end))
+
+        # usage/help 输出
+        if re.search(r'(usage|Usage|USAGE|"Usage:|--help|synopsis)', line, re.IGNORECASE):
+            start = max(0, i - 1)
+            end = min(len(lines), i + 8)
+            snippets.append(("用法说明", start, end))
+
+    if not snippets:
+        # fallback: 提取整个 main 函数（最多 100 行）
+        for i, line in enumerate(lines):
+            if re.search(r'\bmain\s*\(', line):
+                end = min(len(lines), i + 100)
+                snippets.append(("main 函数", i, end))
+                break
+
+    # 去重合并重叠区间
+    merged = _merge_ranges([(s, e) for _, s, e in snippets])
+
+    parts = [f"### {tool['name']}.c — CLI 选项定义\n"]
+    for start, end in merged:
+        context_lines = lines[start:end]
+        parts.append(f"```c  // L{start + 1}-{end}")
+        parts.extend(context_lines)
+        parts.append("```\n")
+
+    return "\n".join(parts)
+
+
+def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """合并重叠或相邻的行号区间"""
+    if not ranges:
+        return []
+    sorted_ranges = sorted(ranges)
+    merged = [sorted_ranges[0]]
+    for start, end in sorted_ranges[1:]:
+        if start <= merged[-1][1] + 2:  # 间隔 ≤ 2 行也合并
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def get_project_summary(project_path: str, files: dict) -> str:
     """生成项目结构摘要文本（供 LLM 参考）
 
