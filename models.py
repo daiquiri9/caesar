@@ -15,6 +15,8 @@ import logging
 from dataclasses import asdict, dataclass, field
 from dataclasses import fields as dc_fields
 
+from constants import INTERFACE_TYPE_API
+
 logger = logging.getLogger(__name__)
 
 
@@ -83,7 +85,7 @@ class InterfaceInfo:
     - "cli": 命令行工具，测试生成 .sh 文件
     """
     name: str
-    type: str = "api"           # "api" | "cli"
+    type: str = "api"           # == INTERFACE_TYPE_API（dataclass 默认值不用变量避免循环导入）
     file: str = ""
     params: list[dict] = field(default_factory=list)
     return_type: str = ""
@@ -99,7 +101,7 @@ class InterfaceInfo:
         _warn_dropped_fields(cls, d)
         return cls(
             name=d.get("name", "unknown"),
-            type=d.get("type", "api"),
+            type=d.get("type", INTERFACE_TYPE_API),
             file=d.get("file", ""),
             params=d.get("params", []),
             return_type=d.get("return_type", ""),

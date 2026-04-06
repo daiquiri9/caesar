@@ -111,7 +111,8 @@ class AnalyzerAgent(BaseAgent):
                 project_path, project_name, cli_tools
             )
             if cli_interfaces:
-                interfaces["interfaces"].extend(cli_interfaces)
+                # CLI 接口插入列表前端（优先执行，避免排在大量 API 后面）
+                interfaces["interfaces"] = cli_interfaces + interfaces["interfaces"]
                 logger.info(
                     f"[Analyzer] CLI 接口追加 {len(cli_interfaces)} 个，"
                     f"总计 {len(interfaces['interfaces'])} 个接口"

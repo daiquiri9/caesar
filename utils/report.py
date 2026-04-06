@@ -10,6 +10,8 @@ from datetime import datetime
 
 from constants import (
     ACTIVE_CATEGORIES,
+    INTERFACE_TYPE_API,
+    INTERFACE_TYPE_CLI,
     TEST_CATEGORIES,
     sanitize_name,
     test_file_prefix,
@@ -64,8 +66,8 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
     total_covered = len(covered_by_caesar) + len(covered_by_project)
 
     # 按接口类型统计
-    api_total = sum(1 for i in interface_list if i.get("type", "api") == "api")
-    cli_total = sum(1 for i in interface_list if i.get("type") == "cli")
+    api_total = sum(1 for i in interface_list if i.get("type", INTERFACE_TYPE_API) == INTERFACE_TYPE_API)
+    cli_total = sum(1 for i in interface_list if i.get("type") == INTERFACE_TYPE_CLI)
 
     report = {
         "timestamp": datetime.now().isoformat(),

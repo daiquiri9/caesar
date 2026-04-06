@@ -247,8 +247,8 @@ class DesignerAgent(BaseAgent):
 - 使用临时文件/目录作为测试数据，测试结束后清理
 - 不要测试需要 root 权限的操作（除非明确标注）
 """
-        # 精准上下文注入
-        if self._structural and self._project_path:
+        # 精准上下文注入（仅 API 接口，CLI 接口无同名函数签名）
+        if not is_cli and self._structural and self._project_path:
             ctx = build_interface_context(iface_name, self._structural, self._project_path)
             ctx_text = format_context_for_prompt(ctx)
             if ctx_text:
@@ -345,8 +345,6 @@ class DesignerAgent(BaseAgent):
 - 用临时目录 `$(mktemp -d)` 隔离测试数据
 - 测试结束前 `rm -rf "$tmpdir"` 清理
 """
-        else:
-            is_cli = False
         code_type_hint = "sh" if is_cli else "sh 或 c"
         user_message += f"""
 请返回 JSON:
