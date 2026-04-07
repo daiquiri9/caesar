@@ -338,10 +338,10 @@ class DesignerAgent(BaseAgent):
 
 **必须使用 Shell 脚本 (.sh)**，不要用 C 代码。命令名: `{cmd}`
 
-测试模式:
-- 用 `assert_ok` 验证正常执行（exit code 0）
-- 用 `assert_fail` 验证错误输入（exit code 非0）
-- 用 `assert_contains` 验证 stdout/stderr 包含预期内容
+测试模式（注意：assert_ok/assert_fail 的第一个参数是**完整命令的引号字符串**）:
+- `assert_ok "{cmd} -s myattr -V myvalue $tmpfile" "set attr"`
+- `assert_fail "{cmd} -g nonexistent $tmpfile" "get missing attr"`
+- `assert_contains "$output" "pattern" "msg"` 验证 stdout/stderr
 - 用临时目录 `$(mktemp -d)` 隔离测试数据
 - 测试结束前 `rm -rf "$tmpdir"` 清理
 """

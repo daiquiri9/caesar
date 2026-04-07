@@ -21,10 +21,20 @@ Available macros (DO NOT redefine these):
 Available functions (DO NOT redefine these):
 - `test_start "name"` — start test suite
 - `assert_eq actual expected "msg"` — assert equal
-- `assert_ok command args...` — assert command succeeds
-- `assert_fail command args...` — assert command fails
+- `assert_ok "command string" "msg"` — assert command succeeds (first arg is a **single quoted string** passed to eval)
+- `assert_fail "command string" "msg"` — assert command fails (first arg is a **single quoted string** passed to eval)
 - `assert_contains output "pattern" "msg"` — assert pattern in output
 - `test_end` — print results and exit
+
+**IMPORTANT for assert_ok / assert_fail**:
+```bash
+# ✅ CORRECT — command is ONE quoted string
+assert_ok "attr -s myattr -V myvalue /tmp/testfile" "set attr should succeed"
+assert_fail "attr -g nonexistent /tmp/testfile" "get missing attr should fail"
+
+# ❌ WRONG — multiple unquoted arguments, $1 will only be "attr"
+assert_ok attr -s myattr -V myvalue /tmp/testfile    # BROKEN!
+```
 
 ## Output Format
 
