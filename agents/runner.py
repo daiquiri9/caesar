@@ -101,13 +101,17 @@ class RunnerAgent(BaseAgent):
             deps = tf.get("dependencies", [])
             all_deps.update(deps)
 
-        # 从项目名推导 -devel 包（最可靠的方式）
-        # libcap → libcap-devel, libuuid → libuuid-devel
+        # 从项目名推导 -devel 包候选（先 lib 前缀再无前缀）
+        # attr → libattr-devel ✓, attr-devel ✗ (yum --skip-broken 自动选)
+        # libcap → libcap-devel ✓
         if project_path:
             project_name = os.path.basename(os.path.abspath(project_path))
-            devel_pkg = f"{project_name}-devel"
-            all_deps.add(devel_pkg)
-            logger.info(f"[Runner] 项目依赖: {devel_pkg}")
+            if project_name.startswith("lib"):
+                devel_candidates = [f"{project_name}-devel"]
+            else:
+                devel_candidates = [f"lib{project_name}-devel", f"{project_name}-devel"]
+            all_deps.update(devel_candidates)
+            logger.info(f"[Runner] 项目依赖: {', '.join(devel_candidates)}")
 
         logger.info("[Runner] 分析测试依赖...")
         extra_deps = self._analyze_dependencies(test_dir, test_files)

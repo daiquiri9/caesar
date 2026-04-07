@@ -242,7 +242,7 @@ class DockerManager:
         else:
             scan_dir = workspace_dir
             logger.warning("未传入 project_path，回退扫描整个 workspace")
-        include_flags = self._discover_workspace(scan_dir, workspace_dir)
+        include_flags, src_include_dirs = self._discover_workspace(scan_dir, workspace_dir)
 
         if include_flags:
             logger.info(f"自动发现头文件目录: {include_flags}")
@@ -254,6 +254,7 @@ class DockerManager:
         batch_script = self._build_batch_script(
             test_files, include_flags, extra_packages,
             link_flags=link_flags,
+            src_include_dirs=src_include_dirs,
         )
         script_path = os.path.join(abs_test_dir, "_caesar_run.sh")
         with open(script_path, "w", encoding="utf-8") as f:
@@ -642,6 +643,7 @@ echo "OE_SOURCE_READY=$DEST"
         include_flags: str,
         extra_packages: list[str] | None,
         link_flags: str = "",
+        src_include_dirs: list[str] | None = None,
     ) -> str:
         """构建批量编译+执行的 shell 脚本
 
@@ -664,6 +666,32 @@ echo "OE_SOURCE_READY=$DEST"
                 " | sed 's/^lib//;s/\\.so$//' | sort -u"
                 " | awk '{printf \"-l%s \", $0}')"
             )
+
+        # === 头文件冲突检测：devel 包的系统头文件优先于源码 ===
+        # 源码头文件可能含未处理的构建宏（如 EXPORT），系统 -devel 包的头文件已处理
+        has_c_files = any(tf.get("type", "c") == "c" for tf in test_files)
+        devel_pkgs = [p for p in (extra_packages or []) if p.endswith("-devel")]
+        src_dirs = src_include_dirs or []
+
+        if has_c_files and devel_pkgs and src_dirs:
+            parts.append(f"INCLUDE_FLAGS='{include_flags}'")
+            devel_str = " ".join(devel_pkgs)
+            src_dirs_str = " ".join(src_dirs)
+            # 在容器内：对每个 devel 包的头文件，检查是否与源码 -I 冲突
+            parts.append(
+                f"for _hdr in $(rpm -ql {devel_str} 2>/dev/null | grep '\\.h$'); do\n"
+                "  _hname=$(basename \"$_hdr\")\n"
+                "  _sys_sub=\"${_hdr#/usr/include/}\"\n"
+                f"  for _idir in {src_dirs_str}; do\n"
+                "    if [ -f \"$_idir/$_hname\" ]; then\n"
+                "      INCLUDE_FLAGS=$(echo \"$INCLUDE_FLAGS\" | sed \"s|-I $_idir ||g\")\n"
+                "      sed -i \"s|#include \\\"$_hname\\\"|#include <$_sys_sub>|g\" *.c 2>/dev/null\n"
+                "    fi\n"
+                "  done\n"
+                "done"
+            )
+            # 后续编译用 $INCLUDE_FLAGS（动态变量）而不是硬编码
+            include_flags = "$INCLUDE_FLAGS"
 
         for tf in test_files:
             filename = tf["filename"]
@@ -798,7 +826,9 @@ echo "OE_SOURCE_READY=$DEST"
                     if f.endswith(".h"):
                         include_dirs.add(f"/workspace/{rel_root}")
 
-        return " ".join(f"-I {d}" for d in sorted(include_dirs)) if include_dirs else ""
+        dirs = sorted(include_dirs)
+        flags = " ".join(f"-I {d}" for d in dirs) if dirs else ""
+        return flags, dirs
 
     def cleanup(self):
         """清理测试镜像"""
