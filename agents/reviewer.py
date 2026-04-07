@@ -241,12 +241,12 @@ class ReviewerAgent(BaseAgent):
                 })
 
             # P1 确定性验证: 断言充分性
-            assert_count = len(re.findall(r'\bassert_(?:eq|ok|fail|contains)\b', content))
+            assert_count = len(re.findall(r'\bassert_(?:eq|succ|fail)\b', content))
             if assert_count == 0:
                 issues.append({
                     "type": "no_assertion",
                     "file": filename,
-                    "detail": "Shell 测试脚本没有任何断言（assert_eq/assert_ok/assert_fail/assert_contains）",
+                    "detail": "Shell 测试脚本没有任何断言（assert_eq/assert_succ/assert_fail）",
                     "suggestion": "添加至少一个断言来验证被测接口的行为",
                 })
 

@@ -21,19 +21,24 @@ Available macros (DO NOT redefine these):
 Available functions (DO NOT redefine these):
 - `test_start "name"` — start test suite
 - `assert_eq actual expected "msg"` — assert equal
-- `assert_ok "command string" "msg"` — assert command succeeds (first arg is a **single quoted string** passed to eval)
-- `assert_fail "command string" "msg"` — assert command fails (first arg is a **single quoted string** passed to eval)
-- `assert_contains output "pattern" "msg"` — assert pattern in output
+- `assert_succ "msg"` — assert **previous command** succeeded ($? == 0)
+- `assert_fail "msg"` — assert **previous command** failed ($? != 0)
 - `test_end` — print results and exit
 
-**IMPORTANT for assert_ok / assert_fail**:
+**Usage pattern** — run command first, then assert on the next line:
 ```bash
-# ✅ CORRECT — command is ONE quoted string
-assert_ok "attr -s myattr -V myvalue /tmp/testfile" "set attr should succeed"
-assert_fail "attr -g nonexistent /tmp/testfile" "get missing attr should fail"
+# ✅ Check command succeeds
+attr -s myattr -V myvalue "$tmpfile"
+assert_succ "set attr"
 
-# ❌ WRONG — multiple unquoted arguments, $1 will only be "attr"
-assert_ok attr -s myattr -V myvalue /tmp/testfile    # BROKEN!
+# ✅ Check command fails
+attr -g nonexistent "$tmpfile" 2>/dev/null
+assert_fail "get missing attr should fail"
+
+# ✅ Check output contains a pattern (use grep -q + assert_succ)
+output=$(getfattr -d "$tmpfile" 2>&1)
+echo "$output" | grep -q "myattr"
+assert_succ "output should contain myattr"
 ```
 
 ## Output Format

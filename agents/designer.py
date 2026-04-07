@@ -324,7 +324,7 @@ class DesignerAgent(BaseAgent):
 1. CLI 相关测试优先使用 shell 脚本 (.sh)
 2. API/库函数测试使用 C 代码 (.c)
 3. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
-4. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_ok、assert_fail、assert_contains、test_end 函数
+4. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_succ、assert_fail、test_end 函数
 5. 用例编号: test_{safe_name}_{category}.001
 6. 必须覆盖上面测试设计方案中列出的所有测试点
 7. 每个测试点对应设计方案中的一个步骤
@@ -338,10 +338,18 @@ class DesignerAgent(BaseAgent):
 
 **必须使用 Shell 脚本 (.sh)**，不要用 C 代码。命令名: `{cmd}`
 
-测试模式（注意：assert_ok/assert_fail 的第一个参数是**完整命令的引号字符串**）:
-- `assert_ok "{cmd} -s myattr -V myvalue $tmpfile" "set attr"`
-- `assert_fail "{cmd} -g nonexistent $tmpfile" "get missing attr"`
-- `assert_contains "$output" "pattern" "msg"` 验证 stdout/stderr
+测试模式（先执行命令，下一行用 assert_succ/assert_fail 判断 $?）:
+```bash
+{cmd} -s myattr -V myvalue "$tmpfile"
+assert_succ "set attr"
+
+{cmd} -g nonexistent "$tmpfile" 2>/dev/null
+assert_fail "get missing attr"
+
+output=$({cmd} -g myattr "$tmpfile" 2>&1)
+echo "$output" | grep -q "myvalue"
+assert_succ "output contains myvalue"
+```
 - 用临时目录 `$(mktemp -d)` 隔离测试数据
 - 测试结束前 `rm -rf "$tmpdir"` 清理
 """

@@ -6,9 +6,8 @@
 # 提供函数:
 #   test_start "测试名"    - 初始化测试
 #   assert_eq val1 val2 msg - 断言相等
-#   assert_ok cmd msg       - 断言命令成功
-#   assert_fail cmd msg     - 断言命令失败
-#   assert_contains str sub msg - 断言包含子串
+#   assert_succ msg         - 断言上一条命令成功 ($?==0)
+#   assert_fail msg         - 断言上一条命令失败 ($?!=0)
 #   test_end               - 打印汇总，失败则 exit 1
 
 _TEST_TOTAL=0
@@ -41,29 +40,23 @@ assert_eq() {
     fi
 }
 
-assert_ok() {
-    local msg="$2"
-    if eval "$1" >/dev/null 2>&1; then
+assert_succ() {
+    local rc=$?
+    local msg="$1"
+    if [ "$rc" -eq 0 ]; then
         _pass "$msg"
     else
-        _fail "$msg (command failed: $1)"
+        _fail "$msg (exit=$rc)"
     fi
 }
 
 assert_fail() {
-    local msg="$2"
-    if eval "$1" >/dev/null 2>&1; then
-        _fail "$msg (command should have failed: $1)"
-    else
+    local rc=$?
+    local msg="$1"
+    if [ "$rc" -ne 0 ]; then
         _pass "$msg"
-    fi
-}
-
-assert_contains() {
-    if echo "$1" | grep -qF "$2"; then
-        _pass "$3"
     else
-        _fail "$3 (string does not contain '$2')"
+        _fail "$msg (expected failure but exit=0)"
     fi
 }
 

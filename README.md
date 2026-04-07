@@ -183,7 +183,7 @@ flowchart TD
 ## 生成用例规范
 
 - C 测试：必须 `#include "../lib/lib_test.h"`，使用 `TEST_ASSERT`、`TEST_START`、`TEST_END` 宏
-- Shell 测试：必须 `source "../lib/lib_test.sh"`，使用 `assert_eq`、`assert_ok`、`test_start`、`test_end`
+- Shell 测试：必须 `source "../lib/lib_test.sh"`，使用 `assert_eq`、`assert_succ`、`assert_fail`、`test_start`、`test_end`
 - 每个文件 ≤ 5 个测试点，≤ 150 行
 - 先写 `main()` 再写辅助函数，防止 LLM 截断
 - 禁止 `TEST_ASSERT(1, ...)` 假通过
