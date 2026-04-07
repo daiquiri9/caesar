@@ -179,10 +179,21 @@ class RunnerAgent(BaseAgent):
         return formatted
 
     def _summarize_error(self, failure: dict) -> str:
-        """生成错误摘要"""
+        """生成错误摘要（shell 测试只保留 FAIL 行，避免 PASS 行占满截断空间）"""
         phase = failure.get("phase", "unknown")
         filename = failure.get("filename", "unknown")
-        error = (failure.get("stderr", "") or failure.get("stdout", ""))[:500]
+        raw = failure.get("stderr", "") or failure.get("stdout", "")
+
+        if phase != "compile" and filename.endswith(".sh"):
+            # Shell 测试: 只保留 FAIL 行 + 结果汇总行
+            lines = raw.split("\n")
+            important = [
+                ln for ln in lines
+                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===")
+            ]
+            error = "\n".join(important)[:1000] if important else raw[:500]
+        else:
+            error = raw[:500]
 
         if phase == "compile":
             return f"编译失败 ({filename}): {error}"
