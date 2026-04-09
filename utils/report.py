@@ -65,6 +65,17 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
 
     total_covered = len(covered_by_caesar) + len(covered_by_project)
 
+    # 统计代码覆盖率及 CLI 选项覆盖率
+    cli_options_total = 0
+    cli_options_covered = 0
+
+    for iface in interface_list:
+        summary = iface.get("coverage_summary")
+        if summary:
+            if iface.get("type") == INTERFACE_TYPE_CLI:
+                cli_options_total += summary.get("total_options", 0)
+                cli_options_covered += summary.get("covered_options", 0)
+
     # 按接口类型统计
     api_total = sum(1 for i in interface_list if i.get("type", INTERFACE_TYPE_API) == INTERFACE_TYPE_API)
     cli_total = sum(1 for i in interface_list if i.get("type") == INTERFACE_TYPE_CLI)
@@ -86,6 +97,9 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
             "covered_by_project": len(covered_by_project),
             "uncovered": len(uncovered),
             "rate": f"{total_covered / total * 100:.1f}%" if total > 0 else "N/A",
+            "cli_options_total": cli_options_total,
+            "cli_options_covered": cli_options_covered,
+            "cli_options_rate": f"{cli_options_covered / cli_options_total * 100:.1f}%" if cli_options_total > 0 else "N/A",
         },
         "uncovered_details": uncovered,
     }
@@ -155,8 +169,13 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     for cat_key, cat_label in TEST_CATEGORIES.items():
         lines.append(f"  {cat_key} 用例:       {tc.get(cat_key, 0)}  ({cat_label})")
     lines.append(f"  用例总数:       {tc.get('total', 0)}")
-    lines.append(f"API 接口覆盖率:   {cv.get('rate', 'N/A')}  "
+    lines.append(f"API 接口用例生成: {cv.get('rate', 'N/A')}  "
                  f"(Caesar {by_caesar} + 项目自带 {by_project})")
+                 
+    if cv.get("cli_options_total", 0) > 0:
+        lines.append(f"CLI 选项测试覆盖: {cv.get('cli_options_rate', 'N/A')}  "
+                     f"({cv.get('cli_options_covered', 0)}/{cv.get('cli_options_total', 0)})")
+    
     lines.append("")
 
     if run_report:

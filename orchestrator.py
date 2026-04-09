@@ -610,6 +610,14 @@ class Orchestrator:
                 except OSError:
                     pass
             coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
+            
+            total_opts = len(interface.get("options", []))
+            interface["coverage_summary"] = {
+                "total_options": total_opts,
+                "covered_options": total_opts - len(coverage_gaps)
+            }
+            interface["coverage_gaps"] = coverage_gaps
+
             if coverage_gaps:
                 logger.info(
                     f"[Coverage] CLI {iface_name}: "
@@ -629,6 +637,10 @@ class Orchestrator:
                 )
                 coverage_gaps = cov_result.get("coverage_gaps", [])
                 coverage_summary = cov_result.get("coverage_summary", {})
+                
+                interface["coverage_summary"] = coverage_summary
+                interface["coverage_gaps"] = coverage_gaps
+
                 if coverage_gaps:
                     logger.info(
                         f"[Coverage] API {iface_name}: "
