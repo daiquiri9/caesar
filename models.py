@@ -85,7 +85,7 @@ class InterfaceInfo:
     - "cli": 命令行工具，测试生成 .sh 文件
     """
     name: str
-    type: str = "api"           # == INTERFACE_TYPE_API（dataclass 默认值不用变量避免循环导入）
+    type: str = INTERFACE_TYPE_API
     file: str = ""
     params: list[dict] = field(default_factory=list)
     return_type: str = ""

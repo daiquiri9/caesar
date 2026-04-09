@@ -138,19 +138,16 @@ class DesignerAgent(BaseAgent):
             {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
             {"role": "user", "content": user_message},
         ]
-        response, _truncated = self.llm.chat(messages)
+        # chat_json 复用项目级截断修复 + markdown 漂洗，不手写脆弱解析
+        raw = self.llm.chat_json(messages)
 
-        # 解析 LLM 返回的 JSON 数组
-        try:
-            import json as _json
-            raw = response.strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"```\w*\n?", "", raw).strip().rstrip("`").strip()
-            supplement_cases = _json.loads(raw)
-            if not isinstance(supplement_cases, list):
-                supplement_cases = [supplement_cases]
-        except Exception as e:
-            logger.warning(f"[Designer] supplement 解析失败: {e}")
+        if isinstance(raw, list):
+            supplement_cases = raw
+        elif isinstance(raw, dict):
+            # 有时 LLM 包了一层 {"cases": [...]}
+            supplement_cases = raw.get("cases", raw.get("test_cases", [raw]))
+        else:
+            logger.warning("[Designer] supplement: LLM 返回格式不可识别")
             return []
 
         # 写入文件（序号从 next_seq 开始）

@@ -680,30 +680,27 @@ echo "OE_SOURCE_READY=$DEST"
             )
 
         # === 头文件冲突检测：devel 包的系统头文件优先于源码 ===
-        # 源码头文件可能含未处理的构建宏（如 EXPORT），系统 -devel 包的头文件已处理
+        # 策略：只重命名冲突的源码头文件为 .bak，不删除整个 -I 路径（删除会七除八连 config.h 也一起丢失）
         has_c_files = any(tf.get("type", "c") == "c" for tf in test_files)
         devel_pkgs = [p for p in (extra_packages or []) if p.endswith("-devel")]
         src_dirs = src_include_dirs or []
 
         if has_c_files and devel_pkgs and src_dirs:
-            parts.append(f"INCLUDE_FLAGS='{include_flags}'")
             devel_str = " ".join(devel_pkgs)
             src_dirs_str = " ".join(src_dirs)
-            # 在容器内：对每个 devel 包的头文件，检查是否与源码 -I 冲突
+            # 对每个 devel 包的头文件，如果与源码目录里的头文件同名，则重命名源码版为 .bak
+            # 这样 clang 会优先从 /usr/include 检索到系统包头文件
             parts.append(
                 f"for _hdr in $(rpm -ql {devel_str} 2>/dev/null | grep '\\.h$'); do\n"
                 "  _hname=$(basename \"$_hdr\")\n"
-                "  _sys_sub=\"${_hdr#/usr/include/}\"\n"
                 f"  for _idir in {src_dirs_str}; do\n"
-                "    if [ -f \"$_idir/$_hname\" ]; then\n"
-                "      INCLUDE_FLAGS=$(echo \"$INCLUDE_FLAGS\" | sed \"s|-I $_idir ||g\")\n"
-                "      sed -i \"s|#include \\\"$_hname\\\"|#include <$_sys_sub>|g\" *.c 2>/dev/null\n"
+                "    if [ -f \"$_idir/$_hname\" ] && [ ! -f \"$_idir/$_hname.bak\" ]; then\n"
+                "      mv \"$_idir/$_hname\" \"$_idir/$_hname.bak\"\n"
+                "      echo \"[info] 冲突头文件已隐藏: $_idir/$_hname\"\n"
                 "    fi\n"
                 "  done\n"
                 "done"
             )
-            # 后续编译用 $INCLUDE_FLAGS（动态变量）而不是硬编码
-            include_flags = "$INCLUDE_FLAGS"
 
         for tf in test_files:
             filename = tf["filename"]
