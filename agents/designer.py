@@ -134,10 +134,11 @@ class DesignerAgent(BaseAgent):
         )
 
         logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")
-        response = self.llm.chat(
-            system_prompt="You are a test engineer. Return valid JSON only.",
-            user_message=user_message,
-        )
+        messages = [
+            {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
+            {"role": "user", "content": user_message},
+        ]
+        response, _truncated = self.llm.chat(messages)
 
         # 解析 LLM 返回的 JSON 数组
         try:
