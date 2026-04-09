@@ -11,6 +11,7 @@ import re
 
 from agents.base import BaseAgent
 from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS, SYS_HEADER_DIRS
+from coverage import find_source_file, parse_lcov, summarize_coverage
 from llm_client import LLMClient
 from models import RunReport, TestResult
 from utils.docker_manager import DockerManager
@@ -91,6 +92,101 @@ class RunnerAgent(BaseAgent):
             json.dump(result, f, ensure_ascii=False, indent=2)
 
         return result
+
+    def run_with_coverage(
+        self,
+        test_dir: str,
+        test_files: list[dict],
+        iface: dict,
+        structural: dict,
+        project_path: str | None = None,
+    ) -> dict:
+        """覆盖率模式执行：编译库源文件 + 测试文件，收集 llvm-cov 数据。
+
+        Args:
+            test_files: 只传当前接口的 .c 测试文件
+            iface: 接口信息（含 name）
+            structural: tree-sitter 结构化数据（含 all_functions）
+            project_path: 项目源码目录
+
+        Returns:
+            {
+                "run_result": {...},          # 标准 run() 返回格式
+                "coverage_gaps": [...],       # 未覆盖分支列表
+                "coverage_summary": {...},    # 函数/分支覆盖数字
+            }
+        """
+        iface_name = iface.get("name", "")
+        project_name = os.path.basename(os.path.abspath(project_path)) if project_path else ""
+
+        # 找到函数定义的 .c 源文件（容器内绝对路径）
+        src_file_template = find_source_file(iface_name, structural)
+        if src_file_template:
+            src_file = src_file_template.replace("{project_name}", project_name)
+            coverage_src_files = [src_file]
+            logger.info(f"[Runner][Coverage] 源文件: {src_file}")
+        else:
+            logger.warning(f"[Runner][Coverage] 未找到 {iface_name} 的源文件，跳过覆盖率")
+            coverage_src_files = None
+
+        # 只对 .c 文件做覆盖率
+        c_files = [tf for tf in test_files if tf.get("type", "c") == "c"]
+        if not c_files:
+            run_result = self.run(test_dir, test_files, project_path=project_path)
+            return {"run_result": run_result, "coverage_gaps": [], "coverage_summary": {}}
+
+        # 覆盖率编译并执行
+        if not self._image_ready:
+            self._prepare_image(test_dir, test_files, project_path)
+
+        raw_results = self.docker.run_tests(
+            test_dir, c_files,
+            extra_packages=self._extra_packages or None,
+            project_path=project_path,
+            coverage_mode=True,
+            coverage_src_files=coverage_src_files,
+        )
+
+        # 解析 .lcov 文件（每个 .c 测试一个）
+        all_gaps: list[dict] = []
+        summary: dict = {}
+        for tf in c_files:
+            basename = os.path.splitext(tf["filename"])[0]
+            lcov_path = os.path.join(os.path.abspath(test_dir), f"{basename}.lcov")
+            if not os.path.exists(lcov_path):
+                logger.debug(f"[Runner][Coverage] 未找到 {lcov_path}")
+                continue
+            with open(lcov_path, encoding="utf-8", errors="replace") as f:
+                lcov_text = f.read()
+            # 用相对路径后缀匹配
+            src_rel = src_file_template.split("/workspace/")[1].split("/", 1)[-1] if src_file_template else ""
+            gaps = parse_lcov(lcov_text, src_rel)
+            sm = summarize_coverage(lcov_text, src_rel)
+            all_gaps.extend(gaps)
+            summary = sm  # 取最后一个（通常只有一个 .c 测试）
+            logger.info(
+                f"[Runner][Coverage] {basename}.lcov: "
+                f"行覆盖 {sm.get('lines_covered',0)}/{sm.get('lines_total',0)}, "
+                f"分支覆盖 {sm.get('branches_covered',0)}/{sm.get('branches_total',0)}, "
+                f"未覆盖条目 {len(gaps)} 个"
+            )
+
+        # 标准模式结果（用于 orchestrator 决策）
+        results = [TestResult.from_dict(r) for r in raw_results]
+        raw_failures = [r for r in raw_results if not r.get("success", False)]
+        status = "pass" if not raw_failures else "fail"
+        report = RunReport(status=status, results=results)
+        run_result = report.to_dict()
+        run_result["total"] = len(results)
+        run_result["passed"] = report.passed
+        run_result["failed"] = report.failed
+        run_result["failures"] = self._format_failures(raw_failures)
+
+        return {
+            "run_result": run_result,
+            "coverage_gaps": all_gaps,
+            "coverage_summary": summary,
+        }
 
     def _prepare_image(self, test_dir: str, test_files: list[dict],
                        project_path: str | None = None):

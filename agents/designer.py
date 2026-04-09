@@ -12,6 +12,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -55,6 +56,140 @@ class DesignerAgent(BaseAgent):
         self._write_lock = threading.Lock()
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
         self._valid_interfaces: set[str] = set()
+
+    def supplement(
+        self,
+        iface: dict,
+        output_dir: str,
+        coverage_gaps: list[dict],
+        coverage_summary: dict | None = None,
+        existing_test_files: list[dict] | None = None,
+    ) -> list[dict]:
+        """根据覆盖率 gaps 补充测试用例。
+
+        Args:
+            iface: 接口信息（name, type, options 等）
+            output_dir: 测试输出目录
+            coverage_gaps: 未覆盖分支列表（parse_lcov/compute_cli_option_coverage 返回）
+            coverage_summary: 覆盖率汇总数字
+            existing_test_files: 已有测试文件列表（用于确定下一个序号）
+
+        Returns:
+            新写入的测试文件信息列表
+        """
+        if not coverage_gaps:
+            return []
+
+        iface_name = iface.get("name", "unknown")
+        safe_name = sanitize_name(iface_name)
+        self._valid_interfaces = {safe_name}
+
+        # 确定下一个序号
+        existing = existing_test_files or []
+        max_seq = 1
+        for tf in existing:
+            fname = tf.get("filename", "")
+            m = re.search(rf"test_{re.escape(safe_name)}_\w+\.(\d+)\.", fname)
+            if m:
+                max_seq = max(max_seq, int(m.group(1)))
+        next_seq = max_seq + 1
+
+        # 准备 prompt
+        prompt_template = self._load_prompt("designer_supplement.md")
+
+        gaps_text = ""
+        for i, gap in enumerate(coverage_gaps, 1):
+            if gap.get("type") in ("branch", "line"):
+                gaps_text += f"{i}. Line {gap['line']}: {gap['detail']}\n"
+            else:
+                # CLI option gap
+                flag = gap.get("flag", "")
+                long_ = gap.get("long", "")
+                desc = gap.get("desc", "")
+                gaps_text += f"{i}. Option {flag}/{long_}: {desc}\n"
+
+        summary_text = ""
+        if coverage_summary:
+            lc = coverage_summary.get("lines_covered", 0)
+            lt = coverage_summary.get("lines_total", 0)
+            bc = coverage_summary.get("branches_covered", 0)
+            bt = coverage_summary.get("branches_total", 0)
+            summary_text = (
+                f"Lines: {lc}/{lt} covered. Branches: {bc}/{bt} covered."
+            )
+
+        existing_files_text = ", ".join(
+            tf["filename"] for tf in existing
+            if tf["filename"].startswith(f"test_{safe_name}_")
+        ) or "none"
+
+        user_message = (
+            prompt_template
+            .replace("{{IFACE_NAME}}", iface_name)
+            .replace("{{SAFE_NAME}}", safe_name)
+            .replace("{{CATEGORY}}", "fun|abn")
+            .replace("{{EXISTING_FILES}}", existing_files_text)
+            .replace("{{COVERAGE_SUMMARY}}", summary_text)
+            .replace("{{COVERAGE_GAPS}}", gaps_text.strip())
+        )
+
+        logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")
+        response = self.llm.chat(
+            system_prompt="You are a test engineer. Return valid JSON only.",
+            user_message=user_message,
+        )
+
+        # 解析 LLM 返回的 JSON 数组
+        try:
+            import json as _json
+            raw = response.strip()
+            if raw.startswith("```"):
+                raw = re.sub(r"```\w*\n?", "", raw).strip().rstrip("`").strip()
+            supplement_cases = _json.loads(raw)
+            if not isinstance(supplement_cases, list):
+                supplement_cases = [supplement_cases]
+        except Exception as e:
+            logger.warning(f"[Designer] supplement 解析失败: {e}")
+            return []
+
+        # 写入文件（序号从 next_seq 开始）
+        written = []
+        seq = next_seq
+        os.makedirs(output_dir, exist_ok=True)
+        self._deploy_libs(output_dir)
+
+        for case in supplement_cases:
+            category = case.get("category", "abn")
+            code = case.get("code", "")
+            if not code:
+                continue
+
+            # 推导文件类型
+            iface_type = iface.get("type", "api")
+            if iface_type == "cli":
+                ext = "sh"
+            else:
+                ext = "c"
+
+            prefix = test_file_prefix(safe_name, category)
+            filename = f"{prefix}.{seq:03d}.{ext}"
+            filepath = os.path.join(output_dir, filename)
+
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(code)
+
+            tf_info: dict = {
+                "filename": filename,
+                "type": ext,
+                "interface": iface_name,
+                "category": category,
+                "dependencies": [],
+            }
+            written.append(tf_info)
+            logger.info(f"[Designer] 补充用例: {filename} ({case.get('description','')[:60]})")
+            seq += 1
+
+        return written
 
     def fix(
         self,

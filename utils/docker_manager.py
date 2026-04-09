@@ -218,6 +218,8 @@ class DockerManager:
         self, test_dir: str, test_files: list[dict],
         extra_packages: list[str] | None = None,
         project_path: str | None = None,
+        coverage_mode: bool = False,
+        coverage_src_files: list[str] | None = None,
     ) -> list[dict]:
         """在容器内编译并执行测试文件（批量模式：1 次 docker run）
 
@@ -255,6 +257,8 @@ class DockerManager:
             test_files, include_flags, extra_packages,
             link_flags=link_flags,
             src_include_dirs=src_include_dirs,
+            coverage_mode=coverage_mode,
+            coverage_src_files=coverage_src_files,
         )
         script_path = os.path.join(abs_test_dir, "_caesar_run.sh")
         with open(script_path, "w", encoding="utf-8") as f:
@@ -644,6 +648,8 @@ echo "OE_SOURCE_READY=$DEST"
         extra_packages: list[str] | None,
         link_flags: str = "",
         src_include_dirs: list[str] | None = None,
+        coverage_mode: bool = False,
+        coverage_src_files: list[str] | None = None,
     ) -> str:
         """构建批量编译+执行的 shell 脚本
 
@@ -708,19 +714,42 @@ echo "OE_SOURCE_READY=$DEST"
                     f"--checks='{tidy_checks}' "
                     f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
                 )
-                # 编译测试文件并链接系统库
-                compile_cmd = (
-                    f"clang -o {basename} {filename} "
-                    f"{include_flags} "
-                    f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
-                )
-                parts.append(
-                    f"({compile_cmd} 2>&1 || "
-                    f"(clang -fsyntax-only -fixit {filename} {include_flags} 2>/dev/null && "
-                    f"{compile_cmd} 2>&1) && "
-                    f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
-                    f"echo '{self._MARKER_END} {filename}' $?"
-                )
+                # 覆盖率模式：直接编译库源文件（不链接 .so），加覆盖仪测码
+                if coverage_mode and coverage_src_files:
+                    extra_srcs = " ".join(coverage_src_files)
+                    cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
+                    compile_cmd = (
+                        f"clang {cov_flags} -o {basename} {filename} {extra_srcs} "
+                        f"{include_flags} "
+                        f"-Wall -Wno-error -lpthread {link_flags}"
+                    )
+                    parts.append(
+                        f"(({compile_cmd} 2>&1) && "
+                        f"(LLVM_PROFILE_FILE={basename}.profraw "
+                        f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1; "
+                        f"_cov_exit=$?; "
+                        f"llvm-profdata merge -sparse {basename}.profraw "
+                        f"-o {basename}.profdata 2>/dev/null && "
+                        f"llvm-cov export ./{basename} "
+                        f"-instr-profile={basename}.profdata "
+                        f"--format=lcov > {basename}.lcov 2>/dev/null; "
+                        f"exit $_cov_exit)); "
+                        f"echo '{self._MARKER_END} {filename}' $?"
+                    )
+                else:
+                    # 标准模式：链接 .so
+                    compile_cmd = (
+                        f"clang -o {basename} {filename} "
+                        f"{include_flags} "
+                        f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
+                    )
+                    parts.append(
+                        f"({compile_cmd} 2>&1 || "
+                        f"(clang -fsyntax-only -fixit {filename} {include_flags} 2>/dev/null && "
+                        f"{compile_cmd} 2>&1) && "
+                        f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
+                        f"echo '{self._MARKER_END} {filename}' $?"
+                    )
             elif file_type == "sh":
                 parts.append(
                     f"(timeout {TIMEOUT_TEST_EXEC} bash {filename} 2>&1); "

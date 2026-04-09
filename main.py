@@ -71,6 +71,11 @@ def main():
         action="store_true",
         help="复用已有容器（跳过重复 yum 安装，加速迭代）",
     )
+    parser.add_argument(
+        "--coverage",
+        action="store_true",
+        help="启用覆盖率模式：测试通过后收集覆盖率，自动补充未覆盖分支的测试用例",
+    )
     args = parser.parse_args()
 
     # 验证项目路径
@@ -109,7 +114,8 @@ def main():
 
     # 启动编排器
     orchestrator = Orchestrator(project_path, config,
-                                reuse_container=args.reuse_container)
+                                reuse_container=args.reuse_container,
+                                coverage_enabled=args.coverage)
     try:
         success = orchestrator.run()
     except Exception:

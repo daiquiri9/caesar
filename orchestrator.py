@@ -19,11 +19,13 @@ from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
+    INTERFACE_TYPE_CLI,
     PHASE_COMPLETED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
     sanitize_name,
 )
+from coverage import compute_cli_option_coverage
 from knowledge import (
     extract_knowledge,
     load_knowledge,
@@ -44,11 +46,14 @@ logger = logging.getLogger(__name__)
 class Orchestrator:
     """Agent 循环调度器"""
 
-    def __init__(self, project_path: str, config: dict, reuse_container: bool = False):
+    def __init__(self, project_path: str, config: dict,
+                 reuse_container: bool = False,
+                 coverage_enabled: bool = False):
         self.project_path = os.path.abspath(project_path)
         self.project_name = os.path.basename(self.project_path)
         self.config = config
         self.max_rounds = config.get("runner", {}).get("max_rounds", 20)
+        self.coverage_enabled = coverage_enabled
 
         # 输出目录: 在项目同级创建 [proj]_test/
         parent_dir = os.path.dirname(self.project_path)
@@ -443,6 +448,11 @@ class Orchestrator:
 
             if run_result["status"] == "pass":
                 logger.info(f"✅ 接口 {iface_name} 通过")
+                # 覆盖率补充（--coverage 模式）
+                if self.coverage_enabled:
+                    self._run_coverage_supplement(
+                        iface_name, interface, all_test_files, structural
+                    )
                 return True
 
             # Run failed → 提取知识 + 交回修复
@@ -562,3 +572,105 @@ class Orchestrator:
             except Exception as e:
                 logger.warning(f"加载结构化分析数据失败: {e}")
         return {}
+
+    def _run_coverage_supplement(
+        self,
+        iface_name: str,
+        interface: dict,
+        all_test_files: list[dict],
+        structural: dict,
+    ) -> None:
+        """覆盖率分析 + 用例补充（--coverage 模式专用）。
+
+        API 接口：用 llvm-cov 收集函数/分支覆盖率
+        CLI 接口：计算选项覆盖率
+        有 gaps 时调用 Designer.supplement 生成补充用例并执行验证。
+        """
+        safe_name = sanitize_name(iface_name)
+        iface_test_files = [
+            tf for tf in all_test_files
+            if tf["filename"].startswith(f"test_{safe_name}_")
+        ]
+        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+
+        coverage_gaps: list[dict] = []
+        coverage_summary: dict = {}
+
+        if is_cli:
+            # CLI：选项覆盖率（静态分析 .sh 文件内容）
+            sh_files = [
+                tf for tf in iface_test_files if tf.get("type") == "sh"
+            ]
+            sh_contents = []
+            for tf in sh_files:
+                path = os.path.join(self.output_dir, tf["filename"])
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        sh_contents.append(f.read())
+                except OSError:
+                    pass
+            coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
+            if coverage_gaps:
+                logger.info(
+                    f"[Coverage] CLI {iface_name}: "
+                    f"{len(coverage_gaps)} 个未覆盖选项: "
+                    f"{[g.get('flag') or g.get('long') for g in coverage_gaps]}"
+                )
+        else:
+            # API：llvm-cov 分支覆盖率
+            c_files = [tf for tf in iface_test_files if tf.get("type") == "c"]
+            if not c_files:
+                return
+            try:
+                cov_result = self.runner.run_with_coverage(
+                    self.output_dir, c_files,
+                    iface=interface, structural=structural,
+                    project_path=self.project_path,
+                )
+                coverage_gaps = cov_result.get("coverage_gaps", [])
+                coverage_summary = cov_result.get("coverage_summary", {})
+                if coverage_gaps:
+                    logger.info(
+                        f"[Coverage] API {iface_name}: "
+                        f"{len(coverage_gaps)} 个未覆盖分支/行"
+                    )
+            except Exception as e:
+                logger.warning(f"[Coverage] 覆盖率收集失败 ({iface_name}): {e}")
+                return
+
+        if not coverage_gaps:
+            logger.info(f"[Coverage] {iface_name}: 覆盖率已满足，无需补充")
+            return
+
+        # 补充用例
+        try:
+            new_files = self.designer.supplement(
+                iface=interface,
+                output_dir=self.output_dir,
+                coverage_gaps=coverage_gaps,
+                coverage_summary=coverage_summary or None,
+                existing_test_files=iface_test_files,
+            )
+        except Exception as e:
+            logger.warning(f"[Coverage] 补充用例生成失败 ({iface_name}): {e}")
+            return
+
+        if not new_files:
+            return
+
+        self._merge_test_files(all_test_files, new_files)
+        auto_fix_test_dir(self.output_dir)
+
+        # 验证补充用例
+        try:
+            run_result = self.runner.run(
+                self.output_dir, new_files,
+                project_path=self.project_path,
+            )
+            passed = run_result.get("passed", 0)
+            total = run_result.get("total", 0)
+            logger.info(
+                f"[Coverage] 补充用例验证: {passed}/{total} 通过"
+            )
+        except Exception as e:
+            logger.warning(f"[Coverage] 补充用例验证失败: {e}")
