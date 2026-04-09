@@ -50,9 +50,19 @@ For CLI interfaces (shell tests):
 5. Number files starting from 002 (001 is the existing test)
 6. Return ONLY the JSON array, no markdown or explanation
 
+## CRITICAL: Shell test framework include (MANDATORY)
+
+For ALL shell (.sh) test files, the SECOND line (after `#!/bin/bash`) MUST be EXACTLY:
+```
+source "$(dirname "$0")/../lib/lib_test.sh"
+```
+**NEVER write** `source lib_test.sh` — that path does NOT exist at runtime.
+
 ## CLI supplement rules (if interface type is cli)
 
 Uncovered options are flags that appear in the CLI spec but were never tested.
 For each uncovered flag, write a shell test that:
+- Starts with `#!/bin/bash` then `source "$(dirname "$0")/../lib/lib_test.sh"`
 - Calls the command with that specific flag
 - Verifies the output or exit code matches expected behavior
+
