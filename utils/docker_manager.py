@@ -625,6 +625,12 @@ yum-builddep -y "$SPEC" 2>/dev/null || true
 echo ">>> rpmbuild -bp ..."
 rpmbuild -bp --define '_topdir /root/rpmbuild' "$SPEC"
 
+# ── 9.5. rpmbuild -bc: [LLVM 预配置增强] 生成 config.h 等头文件 ──
+# 这步旨在进行 ./configure（不介意 GCC 是否编译通过部分代码），
+# 彻底解决直接使用 Clang 测试混编时的严重环境依赖缺失。
+echo ">>> rpmbuild -bc (补全生成的头文件) ..."
+rpmbuild -bc --short-circuit --nocheck --define '_topdir /root/rpmbuild' "$SPEC" || true
+
 # ── 10. 定位 BUILD 目录 ──
 BUILD_DIR=$(ls -d /root/rpmbuild/BUILD/*/ 2>/dev/null | head -1)
 if [ -z "$BUILD_DIR" ]; then
