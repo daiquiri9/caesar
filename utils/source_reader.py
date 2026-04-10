@@ -522,8 +522,6 @@ def detect_cli_tools(structural: dict) -> list[dict]:
     Returns:
         CLI 工具列表: [{"name": "attr", "source": "tools/attr.c"}, ...]
     """
-    from constants import NON_LIB_DIRS
-
     tools = []
     seen_names = set()
 

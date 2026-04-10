@@ -829,7 +829,7 @@ echo "OE_SOURCE_READY=$DEST"
 
         return results
 
-    def _discover_workspace(self, scan_dir: str, workspace_root: str) -> str:
+    def _discover_workspace(self, scan_dir: str, workspace_root: str) -> tuple[str, list[str]]:
         """一次 os.walk 扫描项目目录，收集头文件目录（-I flags）
 
         不收集 .c 源文件——链接系统 .so（-lcap 等）即可。
@@ -839,7 +839,7 @@ echo "OE_SOURCE_READY=$DEST"
             workspace_root: workspace 根目录（容器内映射为 /workspace）
 
         Returns:
-            编译用 -I 参数字符串
+            (include_flags, include_dirs): 编译用 -I 参数字符串 + 目录列表
         """
         include_dirs: set[str] = set()
 
