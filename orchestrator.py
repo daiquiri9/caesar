@@ -143,7 +143,6 @@ class Orchestrator:
         # 加载结构化分析数据（供 designer 精准上下文注入）
         structural = self._load_structural()
         interface_list = interfaces.get("interfaces", [])
-        project_name = interfaces.get("project", self.project_name)
 
         # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
         MAX_FINAL_RETRIES = 2  # 全量验证失败后最多回环修复次数
@@ -185,8 +184,7 @@ class Orchestrator:
                 ]
 
                 passed = self._process_one_interface(
-                    project_name, iface, interfaces, structural,
-                    all_test_files, completed, idx, total,
+                    iface, interfaces, structural, all_test_files,
                     prior_feedback=saved_feedback,
                     is_retry=(final_round > 0),
                 )
@@ -337,14 +335,10 @@ class Orchestrator:
 
     def _process_one_interface(
         self,
-        project_name: str,
         interface: dict,
         interfaces: dict,
         structural: dict,
         all_test_files: list[dict],
-        completed: set,
-        idx: int,
-        total: int,
         prior_feedback: list[dict] | None = None,
         is_retry: bool = False,
     ) -> bool:
@@ -381,7 +375,7 @@ class Orchestrator:
             # 首次生成
             try:
                 test_files = self.designer.generate_interface(
-                    project_name, interface, self.output_dir,
+                    self.project_name, interface, self.output_dir,
                     structural=structural, project_path=self.project_path,
                 )
             except Exception as e:
@@ -610,7 +604,7 @@ class Orchestrator:
                 except OSError:
                     pass
             coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
-            
+
             total_opts = len(interface.get("options", []))
             interface["coverage_summary"] = {
                 "total_options": total_opts,
@@ -637,7 +631,7 @@ class Orchestrator:
                 )
                 coverage_gaps = cov_result.get("coverage_gaps", [])
                 coverage_summary = cov_result.get("coverage_summary", {})
-                
+
                 interface["coverage_summary"] = coverage_summary
                 interface["coverage_gaps"] = coverage_gaps
 
