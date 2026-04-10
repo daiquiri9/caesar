@@ -87,16 +87,17 @@ FIX_RULES: list[FixRule] = [
     ),
     FixRule(
         id="fix-include-path",
-        wrong='#include <uuid/uuid.h>\n#include "../uuid/uuid.h"',
-        right='#include "uuid.h"',
-        reason="不要用系统路径或相对路径引用项目头文件，编译器 -I 已指定 include 目录，直接写文件名",
+        wrong='#include <proj/header.h>\n#include "../proj/header.h"',
+        right='#include "header.h"',
+        reason="不要用子目录路径引用项目头文件，编译器 -I 已指向正确目录，直接写文件名",
         auto_fix=[
-            # <uuid/uuid.h> → "uuid.h"
-            (r'#include\s*<uuid/uuid\.h>', '#include "uuid.h"'),
-            # "../uuid/uuid.h" 或 "../uuid.h" → "uuid.h"
-            (r'#include\s*"\.\./?(?:uuid/)?uuid\.h"', '#include "uuid.h"'),
-            # "uuid/uuid.h" → "uuid.h"
-            (r'#include\s*"uuid/uuid\.h"', '#include "uuid.h"'),
+            # <proj/header.h> → "header.h"（排除系统目录 sys/、linux/ 等）
+            (r'#include\s*<(?!sys/|linux/|arpa/|net/|bits/|asm/|scsi/|uapi/|netinet/)(\w+/)(\w+\.h)>',
+             r'#include "\2"'),
+            # "../proj/header.h"（排除 ../lib/ 测试库路径）→ "header.h"
+            (r'#include\s*"\.\./(?!lib/)([^"]+/)([^"/]+\.h)"', r'#include "\2"'),
+            # "proj/header.h"（非相对路径的子目录写法）→ "header.h"
+            (r'#include\s*"(?!\.\./)(\w+/)(\w+\.h)"', r'#include "\2"'),
         ],
     ),
     FixRule(
