@@ -21,6 +21,8 @@ Available macros (DO NOT redefine these):
 Available functions (DO NOT redefine these):
 - `test_start "name"` — start test suite
 - `assert_eq actual expected "msg"` — assert equal
+- `assert_ne actual expected "msg"` — assert not equal
+- `assert_contains "string" "substring" "msg"` — assert string contains substring
 - `assert_succ "msg"` — assert **previous command** succeeded ($? == 0)
 - `assert_fail "msg"` — assert **previous command** failed ($? != 0)
 - `test_end` — print results and exit

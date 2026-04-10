@@ -6,6 +6,8 @@
 # 提供函数:
 #   test_start "测试名"    - 初始化测试
 #   assert_eq val1 val2 msg - 断言相等
+#   assert_ne val1 val2 msg - 断言不等
+#   assert_contains str sub msg - 断言字符串包含
 #   assert_succ msg         - 断言上一条命令成功 ($?==0)
 #   assert_fail msg         - 断言上一条命令失败 ($?!=0)
 #   test_end               - 打印汇总，失败则 exit 1
@@ -57,6 +59,22 @@ assert_fail() {
         _pass "$msg"
     else
         _fail "$msg (expected failure but exit=0)"
+    fi
+}
+
+assert_ne() {
+    if [ "$1" != "$2" ]; then
+        _pass "$3"
+    else
+        _fail "$3 (expected not '$2', got '$1')"
+    fi
+}
+
+assert_contains() {
+    if echo "$1" | grep -qF "$2"; then
+        _pass "$3"
+    else
+        _fail "$3 (string does not contain '$2')"
     fi
 }
 
