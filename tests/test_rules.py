@@ -4,7 +4,7 @@
 """
 
 import pytest
-from auto_fixer import fix_c_file
+from auto_fixer import fix_c_file, fix_sh_file
 
 
 class TestFixIncludePath:
@@ -104,3 +104,35 @@ class TestLibTestInclusion:
         src = '#include <stdio.h>\nint main() { return 0; }'
         result = fix_c_file(src)
         assert '../lib/lib_test.h' in result
+
+
+class TestFixShellFunctions:
+    """fix_sh_file: 替换 LLM 自创的不存在 shell 函数"""
+
+    def test_report_results_to_test_end(self):
+        src = '#!/bin/bash\nsource "$(dirname "$0")/../lib/lib_test.sh"\nreport_results\n'
+        result = fix_sh_file(src)
+        assert 'test_end' in result
+        assert 'report_results' not in result
+
+    def test_test_pass_to_internal(self):
+        src = '#!/bin/bash\nsource "$(dirname "$0")/../lib/lib_test.sh"\ntest_pass "ok"\n'
+        result = fix_sh_file(src)
+        assert '_pass "ok"' in result
+        assert 'test_pass' not in result
+
+    def test_test_fail_to_internal(self):
+        src = '#!/bin/bash\nsource "$(dirname "$0")/../lib/lib_test.sh"\ntest_fail "bad"\n'
+        result = fix_sh_file(src)
+        assert '_fail "bad"' in result
+        assert 'test_fail' not in result
+
+    def test_missing_lib_test_injection(self):
+        src = '#!/bin/bash\necho hello\n'
+        result = fix_sh_file(src)
+        assert 'lib_test.sh' in result
+
+    def test_existing_lib_test_preserved(self):
+        src = '#!/bin/bash\nsource "$(dirname "$0")/../lib/lib_test.sh"\ntest_end\n'
+        result = fix_sh_file(src)
+        assert result.count('lib_test.sh') == 1

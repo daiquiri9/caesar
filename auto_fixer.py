@@ -15,15 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 def auto_fix_test_dir(test_dir: str) -> int:
-    """扫描目录，修复所有可确定性修复的 C 文件。
+    """扫描目录，修复所有可确定性修复的 C 和 Shell 文件。
 
     Returns:
         修复的文件数
     """
     fixed_count = 0
     for filename in sorted(os.listdir(test_dir)):
-        if not filename.endswith(".c"):
-            continue
         filepath = os.path.join(test_dir, filename)
         try:
             with open(filepath, encoding="utf-8") as f:
@@ -31,7 +29,13 @@ def auto_fix_test_dir(test_dir: str) -> int:
         except Exception:
             continue
 
-        modified = fix_c_file(original)
+        if filename.endswith(".c"):
+            modified = fix_c_file(original)
+        elif filename.endswith(".sh"):
+            modified = fix_sh_file(original)
+        else:
+            continue
+
         if modified != original:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(modified)
@@ -276,3 +280,36 @@ def _rewrite_assert_neq(m: re.Match) -> str:
 def _rewrite_assert_not_null(m: re.Match) -> str:
     x = m.group(1).strip()
     return f'TEST_ASSERT(({x}) != NULL, "{x} != NULL")'
+
+
+# ============================================================
+# Shell 文件确定性修复
+# ============================================================
+
+# LLM 常自创的不存在函数 → lib_test.sh 中的正确 API
+_SH_LIB_SOURCE = 'source "$(dirname "$0")/../lib/lib_test.sh"'
+
+def fix_sh_file(content: str) -> str:
+    """对单个 Shell 测试文件应用确定性修复规则。"""
+
+    # 清除控制字符
+    content = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', content)
+
+    # report_results → test_end
+    content = re.sub(r'\breport_results\b', 'test_end', content)
+
+    # test_pass "msg" → _pass "msg"（lib_test.sh 内部函数）
+    content = re.sub(r'\btest_pass\b', '_pass', content)
+
+    # test_fail "msg" → _fail "msg"（lib_test.sh 内部函数）
+    content = re.sub(r'\btest_fail\b', '_fail', content)
+
+    # 确保 source lib_test.sh 存在且路径正确
+    if 'lib_test.sh' not in content:
+        # 文件完全没有引入测试库，在 shebang 后插入
+        if content.startswith('#!/'):
+            content = content.replace('\n', f'\n{_SH_LIB_SOURCE}\n', 1)
+        else:
+            content = f'{_SH_LIB_SOURCE}\n{content}'
+
+    return content
