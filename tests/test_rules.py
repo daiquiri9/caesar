@@ -1,0 +1,106 @@
+"""auto_fixer.py + rules.py 的确定性修复测试
+
+纯函数测试，零外部依赖。验证所有 FIX_RULES 的 auto_fix 正确性。
+"""
+
+import pytest
+from auto_fixer import fix_c_file
+
+
+class TestFixIncludePath:
+    """fix-include-path: 项目头文件路径修复"""
+
+    def test_angle_bracket_project_header(self):
+        """<proj/header.h> → "header.h" """
+        assert '#include "attributes.h"' in fix_c_file('#include <attr/attributes.h>')
+
+    def test_angle_bracket_uuid(self):
+        """<uuid/uuid.h> → "uuid.h" """
+        assert '#include "uuid.h"' in fix_c_file('#include <uuid/uuid.h>')
+
+    def test_dotdot_project_header(self):
+        """../proj/header.h → "header.h" """
+        assert '#include "attributes.h"' in fix_c_file('#include "../attr/attributes.h"')
+
+    def test_subdir_project_header(self):
+        """"proj/header.h" → "header.h" """
+        assert '#include "attr.h"' in fix_c_file('#include "attr/attr.h"')
+
+    @pytest.mark.parametrize("header", [
+        '#include <sys/xattr.h>',
+        '#include <linux/types.h>',
+        '#include <netinet/in.h>',
+        '#include <arpa/inet.h>',
+        '#include <net/if.h>',
+    ])
+    def test_system_headers_preserved(self, header):
+        """系统目录前缀的头文件不应被修改"""
+        result = fix_c_file(header)
+        assert header in result
+
+    def test_lib_test_path_preserved(self):
+        """../lib/lib_test.h 不应被修改（测试库路径）"""
+        src = '#include "../lib/lib_test.h"'
+        result = fix_c_file(src)
+        assert '../lib/lib_test.h' in result
+
+
+class TestFixReturnTestEnd:
+    """no-return-test-end: return TEST_END(); → TEST_END();"""
+
+    def test_return_test_end(self):
+        assert "return" not in fix_c_file("return TEST_END();")
+
+    def test_test_end_then_return(self):
+        result = fix_c_file("TEST_END();\n    return 0;")
+        assert "return 0" not in result
+
+
+class TestFixSigsegcTypo:
+    """fix-sigsegc-typo: SIGSEGC → SIGSEGV"""
+
+    def test_fixes_typo(self):
+        assert "SIGSEGV" in fix_c_file("signal(SIGSEGC, handler);")
+
+    def test_correct_spelling_unchanged(self):
+        src = "signal(SIGSEGV, handler);"
+        result = fix_c_file(src)
+        assert "SIGSEGV" in result
+        assert "SIGSEGC" not in result
+
+
+class TestFixBareHeader:
+    """fix-bare-header: 裸头文件引用必须有 #include 前缀"""
+
+    def test_bare_angle_bracket(self):
+        result = fix_c_file('<stdlib.h>\n')
+        assert '#include <stdlib.h>' in result
+
+    def test_bare_double_quote(self):
+        result = fix_c_file('"mylib.h"\n')
+        assert '#include "mylib.h"' in result
+
+    def test_already_has_include(self):
+        """已有 #include 前缀的不应重复添加"""
+        src = '#include <stdlib.h>\n'
+        assert src in fix_c_file(src)
+
+
+class TestControlCharacterCleaning:
+    """传输层清理：去除 LLM 输出中的不可见字符"""
+
+    def test_remove_soh_stx(self):
+        src = "int main()\x01 {\x02\n}"
+        result = fix_c_file(src)
+        assert "\x01" not in result
+        assert "\x02" not in result
+        assert "int main()" in result
+
+
+class TestLibTestInclusion:
+    """确保 lib_test.h 被正确注入"""
+
+    def test_c_file_gets_lib_test(self):
+        src = '#include <stdio.h>\nint main() { return 0; }'
+        result = fix_c_file(src)
+        assert '../lib/lib_test.h' in result
