@@ -36,6 +36,23 @@ def find_source_file(iface_name: str, structural: dict) -> str | None:
     return None
 
 
+def _iter_target_lines(lcov_text: str, src_file: str):
+    """Yield lines within the target source file's lcov section.
+
+    Handles SF:/end_of_record state machine in one place (DRY).
+    """
+    in_target = False
+    for raw_line in lcov_text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("SF:"):
+            path = line[3:]
+            in_target = path.endswith(src_file) or src_file.endswith(path)
+        elif line == "end_of_record":
+            in_target = False
+        elif in_target:
+            yield line
+
+
 def parse_lcov(lcov_text: str, src_file: str) -> list[dict]:
     """解析 llvm-cov 导出的 lcov 格式，提取未覆盖的行/分支。
 
@@ -53,20 +70,7 @@ def parse_lcov(lcov_text: str, src_file: str) -> list[dict]:
     """
     gaps: list[dict] = []
 
-    in_target = False
-    # lcov 格式: SF:filename → DA:line,count → BRDA:line,block,branch,count → end_of_record
-    for raw_line in lcov_text.splitlines():
-        line = raw_line.strip()
-        if line.startswith("SF:"):
-            path = line[3:]
-            in_target = path.endswith(src_file) or src_file.endswith(path)
-            continue
-        if line == "end_of_record":
-            in_target = False
-            continue
-        if not in_target:
-            continue
-
+    for line in _iter_target_lines(lcov_text, src_file):
         # DA:行号,执行次数
         if line.startswith("DA:"):
             parts = line[3:].split(",")
@@ -107,24 +111,16 @@ def summarize_coverage(lcov_text: str, src_file: str) -> dict:
         {"lines_covered": int, "lines_total": int,
          "branches_covered": int, "branches_total": int}
     """
-    in_target = False
     lh = lf = bh = bf = 0
-    for raw_line in lcov_text.splitlines():
-        line = raw_line.strip()
-        if line.startswith("SF:"):
-            path = line[3:]
-            in_target = path.endswith(src_file) or src_file.endswith(path)
-        elif line == "end_of_record":
-            in_target = False
-        elif in_target:
-            if line.startswith("LH:"):
-                lh = int(line[3:])
-            elif line.startswith("LF:"):
-                lf = int(line[3:])
-            elif line.startswith("BRH:"):
-                bh = int(line[4:])
-            elif line.startswith("BRF:"):
-                bf = int(line[4:])
+    for line in _iter_target_lines(lcov_text, src_file):
+        if line.startswith("LH:"):
+            lh = int(line[3:])
+        elif line.startswith("LF:"):
+            lf = int(line[3:])
+        elif line.startswith("BRH:"):
+            bh = int(line[4:])
+        elif line.startswith("BRF:"):
+            bf = int(line[4:])
     return {
         "lines_covered": lh, "lines_total": lf,
         "branches_covered": bh, "branches_total": bf,
