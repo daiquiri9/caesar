@@ -7,6 +7,7 @@
 import contextlib
 import logging
 import os
+import shutil
 import subprocess
 import time
 
@@ -21,6 +22,9 @@ from constants import (
 )
 
 logger = logging.getLogger(__name__)
+
+# docker 二进制路径：子进程 PATH 可能不含 /opt/homebrew/bin 等用户路径
+_DOCKER = shutil.which("docker") or "/opt/homebrew/bin/docker"
 
 _YUM_INSTALL_CMD = "yum install -y --skip-broken"
 
@@ -99,7 +103,7 @@ class DockerManager:
         """检查测试镜像是否已存在"""
         try:
             result = subprocess.run(
-                ["docker", "image", "inspect", self.test_image],
+                [_DOCKER, "image", "inspect", self.test_image],
                 capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
             )
             return result.returncode == 0
@@ -124,7 +128,7 @@ class DockerManager:
         logger.info(f"构建测试镜像: {self.test_image}")
         try:
             result = subprocess.run(
-                ["docker", "build", "-t", self.test_image, "-f", dockerfile_path, "."],
+                [_DOCKER, "build", "-t", self.test_image, "-f", dockerfile_path, "."],
                 capture_output=True,
                 text=True,
                 timeout=TIMEOUT_DOCKER_BUILD,
@@ -176,7 +180,7 @@ class DockerManager:
             command = f"{_YUM_INSTALL_CMD} {pkg_str} > /dev/null 2>&1; {command}"
 
         docker_cmd = [
-            "docker", "run", "--rm",
+            _DOCKER, "run", "--rm",
             "-v", f"{workspace_dir}:/workspace",
             "-w", f"/workspace/{test_basename}",
             self.test_image,
@@ -333,7 +337,7 @@ class DockerManager:
         while waited < self._SYNC_MAX_WAIT:
             try:
                 result = subprocess.run(
-                    ["docker", "exec", "-w", workdir, container_name,
+                    [_DOCKER, "exec", "-w", workdir, container_name,
                      "stat", "-c", "%s", filename],
                     capture_output=True, text=True, timeout=5,
                 )
@@ -368,7 +372,7 @@ class DockerManager:
 
         # 检查容器是否存在
         inspect = subprocess.run(
-            ["docker", "inspect", container_name],
+            [_DOCKER, "inspect", container_name],
             capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
         )
 
@@ -376,7 +380,7 @@ class DockerManager:
             # 首次：创建并启动容器（sleep infinity 保活）
             logger.info(f"[DockerManager] 创建复用容器: {container_name}")
             subprocess.run(
-                ["docker", "run", "-d", "--name", container_name,
+                [_DOCKER, "run", "-d", "--name", container_name,
                  "-v", f"{workspace_dir}:/workspace",
                  self.test_image, "sleep", "infinity"],
                 capture_output=True, timeout=30,
@@ -385,7 +389,7 @@ class DockerManager:
         else:
             # 容器存在但可能已停止
             subprocess.run(
-                ["docker", "start", container_name],
+                [_DOCKER, "start", container_name],
                 capture_output=True, timeout=10,
             )
 
@@ -396,7 +400,7 @@ class DockerManager:
             logger.info(f"[DockerManager] 安装依赖（仅首次）: {pkg_str}")
             try:
                 subprocess.run(
-                    ["docker", "exec", container_name,
+                    [_DOCKER, "exec", container_name,
                      "bash", "-c", install_cmd],
                     capture_output=True, text=True, timeout=1200,
                 )
@@ -408,7 +412,7 @@ class DockerManager:
         start_time = time.time()
         try:
             result = subprocess.run(
-                ["docker", "exec", "-w", workdir, container_name,
+                [_DOCKER, "exec", "-w", workdir, container_name,
                  "bash", "_caesar_run.sh"],
                 capture_output=True, text=True, timeout=timeout,
             )
@@ -478,7 +482,7 @@ class DockerManager:
             f"{_CONTAINER_NAME_PREFIX}_{self.test_image.replace(':', '_')}"
         )
         inspect = subprocess.run(
-            ["docker", "inspect", container_name],
+            [_DOCKER, "inspect", container_name],
             capture_output=True, timeout=TIMEOUT_DOCKER_INSPECT,
         )
         if inspect.returncode != 0:
@@ -487,14 +491,14 @@ class DockerManager:
                 f"[OE-Source] 创建容器: {container_name}"
             )
             subprocess.run(
-                ["docker", "run", "-d", "--name", container_name,
+                [_DOCKER, "run", "-d", "--name", container_name,
                  "-v", f"{abs_workspace}:/workspace",
                  self.test_image, "sleep", "infinity"],
                 capture_output=True, timeout=30,
             )
         else:
             subprocess.run(
-                ["docker", "start", container_name],
+                [_DOCKER, "start", container_name],
                 capture_output=True, timeout=10,
             )
 
@@ -514,7 +518,7 @@ class DockerManager:
         )
         try:
             result = subprocess.run(
-                ["docker", "exec", "-w", "/workspace",
+                [_DOCKER, "exec", "-w", "/workspace",
                  container_name, "bash", "_caesar_oe_prep.sh"],
                 capture_output=True, text=True,
                 timeout=self._OE_PREP_TIMEOUT,
@@ -866,7 +870,7 @@ echo "OE_SOURCE_READY=$DEST"
         """清理测试镜像"""
         try:
             subprocess.run(
-                ["docker", "rmi", self.test_image],
+                [_DOCKER, "rmi", self.test_image],
                 capture_output=True,
                 timeout=TIMEOUT_DOCKER_CLEANUP,
             )
