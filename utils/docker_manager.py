@@ -23,8 +23,8 @@ from constants import (
 
 logger = logging.getLogger(__name__)
 
-# docker 二进制路径：子进程 PATH 可能不含 /opt/homebrew/bin 等用户路径
-_DOCKER = shutil.which("docker") or "/opt/homebrew/bin/docker"
+# docker 二进制路径（PATH 已在 main.py 入口补全）
+_DOCKER = shutil.which("docker") or "docker"
 
 _YUM_INSTALL_CMD = "yum install -y --skip-broken"
 

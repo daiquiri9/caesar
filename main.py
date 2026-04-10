@@ -5,6 +5,19 @@
 闭环协作，自动为 C 项目提取对外接口并生成全量测试用例。
 """
 
+# ruff: noqa: E402
+# 补全 PATH：子进程可能不继承用户 shell 配置（.zshrc 等），
+# 导致 docker / clang 等工具找不到
+import os as _os
+
+_EXTRA_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", _os.path.expanduser("~/.docker/bin")]
+_current = _os.environ.get("PATH", "")
+for _p in _EXTRA_PATHS:
+    if _os.path.isdir(_p) and _p not in _current:
+        _current = f"{_p}:{_current}"
+_os.environ["PATH"] = _current
+del _EXTRA_PATHS, _current, _p
+
 import argparse
 import faulthandler
 import logging
