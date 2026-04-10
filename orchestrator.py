@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+from dataclasses import asdict
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
@@ -33,6 +34,7 @@ from knowledge import (
     save_knowledge,
 )
 from llm_client import LLMClient
+from models import InterfaceCatalog, InterfaceInfo
 from utils.report import (
     format_report_text,
     generate_coverage_report,
@@ -121,28 +123,26 @@ class Orchestrator:
 
         # 尝试恢复状态
         state = self._load_state()
-        interfaces = state.get("interfaces")
+        catalog = self._restore_catalog(state)
 
         # === 阶段 1: Analyzer（仅执行一次）===
-        if interfaces is None:
+        if catalog is None:
             logger.info("")
             logger.info("=" * 40)
             logger.info("阶段 1: 接口分析 (Analyzer)")
             logger.info("=" * 40)
 
-            interfaces = self.analyzer.run(self.project_path, self.output_dir)
-            interface_count = len(interfaces.get("interfaces", []))
+            catalog = self.analyzer.run(self.project_path, self.output_dir)
 
-            if interface_count == 0:
+            if not catalog.interfaces:
                 logger.error("未提取到任何接口，无法继续")
                 return False
 
-            logger.info(f"提取到 {interface_count} 个接口")
-            self._save_state({"interfaces": interfaces, "current_round": 0})
+            logger.info(f"提取到 {len(catalog.interfaces)} 个接口")
+            self._save_state({"interfaces": catalog.to_dict(), "current_round": 0})
 
         # 加载结构化分析数据（供 designer 精准上下文注入）
         structural = self._load_structural()
-        interface_list = interfaces.get("interfaces", [])
 
         # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
         MAX_FINAL_RETRIES = 2  # 全量验证失败后最多回环修复次数
@@ -151,53 +151,52 @@ class Orchestrator:
 
         for final_round in range(MAX_FINAL_RETRIES + 1):
             # --- 阶段 2: 逐接口闭环 ---
-            total = len(interface_list)
-            for idx, iface in enumerate(interface_list, 1):
-                iface_name = iface.get("name", "unknown")
-                if iface_name in completed:
-                    logger.info(f"[{idx}/{total}] 接口 {iface_name}: 已完成，跳过")
+            total = len(catalog.interfaces)
+            for idx, iface in enumerate(catalog.interfaces, 1):
+                if iface.name in completed:
+                    logger.info(f"[{idx}/{total}] 接口 {iface.name}: 已完成，跳过")
                     continue
 
                 # 自带测试已覆盖 → 跳过生成
-                existing_cov = iface.get("existing_coverage")
+                existing_cov = iface.existing_coverage
                 if existing_cov and existing_cov.get("call_count", 0) >= 2:
                     cov_files = existing_cov.get("test_files", [])
                     logger.info(
-                        f"[{idx}/{total}] 接口 {iface_name}: "
+                        f"[{idx}/{total}] 接口 {iface.name}: "
                         f"自带测试已覆盖 ({existing_cov['call_count']} 次调用, "
                         f"{len(cov_files)} 个文件)，跳过"
                     )
-                    completed.add(iface_name)
+                    completed.add(iface.name)
                     continue
 
                 logger.info("")
                 logger.info("=" * 40)
-                logger.info(f"[{idx}/{total}] 接口: {iface_name}")
+                logger.info(f"[{idx}/{total}] 接口: {iface.name}")
                 logger.info("=" * 40)
 
                 # 从 state 中提取该接口的已有 feedback（全量验证失败时保存的）
                 saved_feedback = [
                     f for f in state.get("feedback", [])
                     if f.get("file", f.get("filename", "")).startswith(
-                        f"test_{sanitize_name(iface_name)}_"
+                        f"test_{sanitize_name(iface.name)}_"
                     )
                 ]
 
                 passed = self._process_one_interface(
-                    iface, interfaces, structural, all_test_files,
+                    iface, catalog, structural, all_test_files,
                     prior_feedback=saved_feedback,
                     is_retry=(final_round > 0),
                 )
 
                 if passed:
-                    completed.add(iface_name)
+                    completed.add(iface.name)
                 else:
-                    logger.warning(f"接口 {iface_name} 未通过，继续下一个")
-                    completed.add(iface_name)  # 标记为已处理，避免死循环
+                    logger.warning(f"接口 {iface.name} 未通过，继续下一个")
+                    completed.add(iface.name)  # 标记为已处理，避免死循环
 
                 # 保存进度
                 self._save_state({
-                    "interfaces": interfaces,
+                    "interfaces": catalog.to_dict(),
                     "current_round": 0,
                     "phase": "per_interface",
                     "completed_interfaces": list(completed),
@@ -216,7 +215,7 @@ class Orchestrator:
             except RuntimeError as e:
                 logger.error(f"Runner 执行失败: {e}")
                 self._save_state({
-                    "interfaces": interfaces,
+                    "interfaces": catalog.to_dict(),
                     "phase": PHASE_RUNNER_ERROR,
                     "completed_interfaces": list(completed),
                     "test_files": all_test_files,
@@ -235,7 +234,7 @@ class Orchestrator:
 
             # 从失败文件名反推接口名，将其从 completed 移除
             failed_interfaces = self._map_failures_to_interfaces(
-                failures, interface_list
+                failures, catalog.interfaces
             )
 
             if failed_interfaces and final_round < MAX_FINAL_RETRIES:
@@ -255,9 +254,9 @@ class Orchestrator:
                 )
                 completed -= failed_interfaces
 
-            self._generate_final_report(interfaces, all_test_files, run_result)
+            self._generate_final_report(catalog, all_test_files, run_result)
             self._save_state({
-                "interfaces": interfaces,
+                "interfaces": catalog.to_dict(),
                 "phase": PHASE_RUNNER_FAILED,
                 "completed_interfaces": list(completed),
                 "test_files": all_test_files,
@@ -271,9 +270,9 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
-        self._generate_final_report(interfaces, all_test_files, run_result)
+        self._generate_final_report(catalog, all_test_files, run_result)
         self._save_state({
-            "interfaces": interfaces,
+            "interfaces": catalog.to_dict(),
             "phase": PHASE_COMPLETED,
             "completed_interfaces": list(completed),
             "test_files": all_test_files,
@@ -282,7 +281,7 @@ class Orchestrator:
         return True
 
     def _map_failures_to_interfaces(
-        self, failures: list[dict], interface_list: list[dict]
+        self, failures: list[dict], interface_list: list[InterfaceInfo]
     ) -> set[str]:
         """从失败的测试文件名反推接口名
 
@@ -296,9 +295,8 @@ class Orchestrator:
         # 构建 sanitized_name → interface_name 映射（长名优先，保证最长前缀匹配）
         name_map: list[tuple[str, str]] = []
         for iface in interface_list:
-            iname = iface.get("name", "")
-            safe = sanitize_name(iname)
-            name_map.append((safe, iname))
+            safe = sanitize_name(iface.name)
+            name_map.append((safe, iface.name))
         name_map.sort(key=lambda x: len(x[0]), reverse=True)
 
         # 按接口分组失败
@@ -335,8 +333,8 @@ class Orchestrator:
 
     def _process_one_interface(
         self,
-        interface: dict,
-        interfaces: dict,
+        interface: InterfaceInfo,
+        catalog: InterfaceCatalog,
         structural: dict,
         all_test_files: list[dict],
         prior_feedback: list[dict] | None = None,
@@ -353,7 +351,7 @@ class Orchestrator:
         Returns:
             该接口是否通过
         """
-        iface_name = interface.get("name", "unknown")
+        iface_name = interface.name
         safe_name = sanitize_name(iface_name)
 
         # 检测已有测试文件
@@ -362,6 +360,9 @@ class Orchestrator:
             if tf["filename"].startswith(f"test_{safe_name}_")
         ]
 
+        iface_dict = asdict(interface)
+        catalog_dict = catalog.to_dict()
+
         if existing_files and prior_feedback:
             # 已有文件 + 全量验证失败反馈 → 跳过生成，直接修复
             logger.info(
@@ -369,13 +370,13 @@ class Orchestrator:
                 f"{len(prior_feedback)} 条反馈，跳过生成直接修复"
             )
             self._fix_and_merge(
-                interfaces, structural, prior_feedback, all_test_files,
+                catalog_dict, structural, prior_feedback, all_test_files,
             )
         else:
             # 首次生成
             try:
                 test_files = self.designer.generate_interface(
-                    self.project_name, interface, self.output_dir,
+                    self.project_name, iface_dict, self.output_dir,
                     structural=structural, project_path=self.project_path,
                 )
             except Exception as e:
@@ -390,7 +391,7 @@ class Orchestrator:
 
         # --- Review + Run 闭环 ---
         return self._review_run_loop(
-            iface_name, interface, interfaces, structural, all_test_files,
+            iface_name, iface_dict, catalog_dict, structural, all_test_files,
             skip_llm_review=is_retry,
         )
 
@@ -512,12 +513,12 @@ class Orchestrator:
         )
 
     def _generate_final_report(
-        self, interfaces: dict, test_files: list[dict], run_result: dict | None
+        self, catalog: InterfaceCatalog, test_files: list[dict], run_result: dict | None
     ):
         """生成最终报告"""
         test_filenames = [f["filename"] for f in test_files]
 
-        coverage = generate_coverage_report(interfaces, test_filenames)
+        coverage = generate_coverage_report(catalog.to_dict(), test_filenames)
         run_report = generate_run_report(run_result.get("results", [])) if run_result else None
 
         report_text = format_report_text(coverage, run_report)
@@ -548,6 +549,14 @@ class Orchestrator:
                 logger.warning(f"状态文件加载失败，将从头开始: {e}")
         return {}
 
+    @staticmethod
+    def _restore_catalog(state: dict) -> InterfaceCatalog | None:
+        """从 state dict 还原 InterfaceCatalog（断点续跑兼容）"""
+        raw = state.get("interfaces")
+        if raw is None:
+            return None
+        return InterfaceCatalog.from_dict(raw)
+
     def _save_state(self, state: dict):
         """保存当前运行状态（原子写入：先写临时文件再 rename，防止中途 kill 导致损坏）"""
         os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
@@ -570,7 +579,7 @@ class Orchestrator:
     def _run_coverage_supplement(
         self,
         iface_name: str,
-        interface: dict,
+        interface: InterfaceInfo,
         all_test_files: list[dict],
         structural: dict,
     ) -> None:
@@ -585,7 +594,8 @@ class Orchestrator:
             tf for tf in all_test_files
             if tf["filename"].startswith(f"test_{safe_name}_")
         ]
-        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+        iface_dict = asdict(interface)
+        is_cli = interface.type == INTERFACE_TYPE_CLI
 
         coverage_gaps: list[dict] = []
         coverage_summary: dict = {}
@@ -603,14 +613,14 @@ class Orchestrator:
                         sh_contents.append(f.read())
                 except OSError:
                     pass
-            coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
+            coverage_gaps = compute_cli_option_coverage(iface_dict, sh_contents)
 
-            total_opts = len(interface.get("options", []))
-            interface["coverage_summary"] = {
+            total_opts = len(interface.options)
+            iface_dict["coverage_summary"] = {
                 "total_options": total_opts,
                 "covered_options": total_opts - len(coverage_gaps)
             }
-            interface["coverage_gaps"] = coverage_gaps
+            iface_dict["coverage_gaps"] = coverage_gaps
 
             if coverage_gaps:
                 logger.info(
@@ -626,14 +636,14 @@ class Orchestrator:
             try:
                 cov_result = self.runner.run_with_coverage(
                     self.output_dir, c_files,
-                    iface=interface, structural=structural,
+                    iface=iface_dict, structural=structural,
                     project_path=self.project_path,
                 )
                 coverage_gaps = cov_result.get("coverage_gaps", [])
                 coverage_summary = cov_result.get("coverage_summary", {})
 
-                interface["coverage_summary"] = coverage_summary
-                interface["coverage_gaps"] = coverage_gaps
+                iface_dict["coverage_summary"] = coverage_summary
+                iface_dict["coverage_gaps"] = coverage_gaps
 
                 if coverage_gaps:
                     logger.info(
@@ -651,7 +661,7 @@ class Orchestrator:
         # 补充用例
         try:
             new_files = self.designer.supplement(
-                iface=interface,
+                iface=iface_dict,
                 output_dir=self.output_dir,
                 coverage_gaps=coverage_gaps,
                 coverage_summary=coverage_summary or None,

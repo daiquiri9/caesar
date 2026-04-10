@@ -77,13 +77,12 @@ class AnalyzerAgent(BaseAgent):
         if "project" not in raw:
             raw["project"] = project_name
         catalog = InterfaceCatalog.from_dict(raw)
-        interfaces = catalog.to_dict()
 
         # 7. 保存结果
         os.makedirs(output_dir, exist_ok=True)
         output_path = os.path.join(output_dir, "interfaces.json")
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(interfaces, f, ensure_ascii=False, indent=2)
+            json.dump(catalog.to_dict(), f, ensure_ascii=False, indent=2)
 
         # 保存 tree-sitter 结构化数据
         structural_path = os.path.join(output_dir, "structural_analysis.json")
@@ -97,13 +96,13 @@ class AnalyzerAgent(BaseAgent):
         iface_names = [i.name for i in catalog.interfaces]
         coverage = scan_existing_test_coverage(project_path, iface_names)
         if coverage:
-            for iface_dict in interfaces["interfaces"]:
-                name = iface_dict.get("name", "")
-                if name in coverage:
-                    iface_dict["existing_coverage"] = coverage[name]
+            for iface in catalog.interfaces:
+                if iface.name in coverage:
+                    iface.existing_coverage = coverage[iface.name]
             # 覆盖信息变更后重新保存
             with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(interfaces, f, ensure_ascii=False, indent=2)
+                json.dump(catalog.to_dict(), f, ensure_ascii=False, indent=2)
+
         # 9. CLI 工具检测 + 接口提取
         cli_tools = detect_cli_tools(structural)
         if cli_tools:
@@ -111,17 +110,16 @@ class AnalyzerAgent(BaseAgent):
                 project_path, project_name, cli_tools
             )
             if cli_interfaces:
-                # CLI 接口插入列表前端（优先执行，避免排在大量 API 后面）
-                interfaces["interfaces"] = cli_interfaces + interfaces["interfaces"]
+                # CLI 接口插入列表前端
+                catalog.interfaces = cli_interfaces + catalog.interfaces
                 logger.info(
                     f"[Analyzer] CLI 接口追加 {len(cli_interfaces)} 个，"
-                    f"总计 {len(interfaces['interfaces'])} 个接口"
+                    f"总计 {len(catalog.interfaces)} 个接口"
                 )
-                # 重新保存
                 with open(output_path, "w", encoding="utf-8") as f:
-                    json.dump(interfaces, f, ensure_ascii=False, indent=2)
+                    json.dump(catalog.to_dict(), f, ensure_ascii=False, indent=2)
 
-        return interfaces
+        return catalog
 
     def _select_key_files(self, files: dict) -> dict:
         """选取最重要的源文件发给 LLM（控制总量）"""
