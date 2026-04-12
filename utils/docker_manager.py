@@ -683,28 +683,9 @@ echo "OE_SOURCE_READY=$DEST"
                 " | awk '{printf \"-l%s \", $0}')"
             )
 
-        # === 头文件冲突检测：devel 包的系统头文件优先于源码 ===
-        # 策略：只重命名冲突的源码头文件为 .bak，不删除整个 -I 路径（删除会七除八连 config.h 也一起丢失）
-        has_c_files = any(tf.get("type", "c") == "c" for tf in test_files)
-        devel_pkgs = [p for p in (extra_packages or []) if p.endswith("-devel")]
-        src_dirs = src_include_dirs or []
-
-        if has_c_files and devel_pkgs and src_dirs:
-            devel_str = " ".join(devel_pkgs)
-            src_dirs_str = " ".join(src_dirs)
-            # 对每个 devel 包的头文件，如果与源码目录里的头文件同名，则重命名源码版为 .bak
-            # 这样 clang 会优先从 /usr/include 检索到系统包头文件
-            parts.append(
-                f"for _hdr in $(rpm -ql {devel_str} 2>/dev/null | grep '\\.h$'); do\n"
-                "  _hname=$(basename \"$_hdr\")\n"
-                f"  for _idir in {src_dirs_str}; do\n"
-                "    if [ -f \"$_idir/$_hname\" ] && [ ! -f \"$_idir/$_hname.bak\" ]; then\n"
-                "      mv \"$_idir/$_hname\" \"$_idir/$_hname.bak\"\n"
-                "      echo \"[info] 冲突头文件已隐藏: $_idir/$_hname\"\n"
-                "    fi\n"
-                "  done\n"
-                "done"
-            )
+        # NOTE: 曾有将冲突源码头文件 rename 为 .bak 的逻辑（避免与 devel 包同名头文件冲突）。
+        # 已删除该逻辑：工具不应修改被测项目源码，且 _grep_include_directive 已能
+        # 从源码提取正确的 #include 写法（如 <attr/attributes.h>），不会产生路径冲突。
 
         for tf in test_files:
             filename = tf["filename"]
