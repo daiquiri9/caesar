@@ -61,7 +61,7 @@ def build_interface_context(
     related_types = _find_related_types(param_types, structural)
 
     # 4. 头文件 include 指引
-    header_include = _find_header_include(func_name, all_funcs)
+    header_include = _find_header_include(func_name, all_funcs, project_path)
 
     return {
         "signature": signature,
@@ -372,16 +372,71 @@ def format_context_for_prompt(ctx: dict) -> str:
     return "\n\n".join(parts)
 
 
-def _find_header_include(func_name: str, all_funcs: list[dict]) -> str:
+def _find_header_include(
+    func_name: str, all_funcs: list[dict], project_path: str
+) -> str:
     """从函数声明所在的头文件推导正确的 #include 指令
 
-    例如 file='include/uuid.h' → '#include "uuid.h"'
+    优先从项目 .c 源码的 #include 行中提取该头文件的真实写法
+    （如 <attr/attributes.h>），而非从文件路径猜测 basename。
+
+    例如:
+      file='include/attributes.h'
+      源码中: #include <attr/attributes.h>
+      → 返回: '#include <attr/attributes.h>'
     """
+    header_file = ""
     for f in all_funcs:
         if f.get("name") == func_name:
-            header = f.get("file", "")
-            if header.endswith(".h"):
-                # 取文件名（不含目录前缀，因为编译时已有 -I 参数）
-                basename = os.path.basename(header)
-                return f'#include "{basename}"'
+            h = f.get("file", "")
+            if h.endswith(".h"):
+                header_file = h
+                break
+    if not header_file:
+        return ""
+
+    basename = os.path.basename(header_file)
+
+    # ── 在项目 .c 文件中搜索实际的 #include 写法 ──
+    if project_path:
+        actual = _grep_include_directive(basename, project_path)
+        if actual:
+            return actual
+
+    # Fallback: 用 basename（编译参数已有 -I）
+    return f'#include "{basename}"'
+
+
+def _grep_include_directive(header_basename: str, project_path: str) -> str:
+    """在项目源码中搜索 #include 行，提取头文件的实际写法
+
+    扫描 .c 文件的 #include 行，匹配包含 header_basename 的行，
+    返回匹配到的完整 #include 指令。
+
+    例如 header_basename='attributes.h', 在源码中找到:
+      #include <attr/attributes.h>
+    → 返回 '#include <attr/attributes.h>'
+    """
+    import re
+    # 匹配 #include <...basename> 或 #include "...basename"
+    pattern = re.compile(
+        rf'^\s*#\s*include\s+([<"].*{re.escape(header_basename)}[>"])\s*$'
+    )
+
+    for root, dirs, files in os.walk(project_path):
+        dirs[:] = [d for d in dirs if d not in {
+            '.git', 'test', 'tests', 'man', 'doc', 'docs', 'po',
+        }]
+        for fname in files:
+            if not fname.endswith('.c'):
+                continue
+            fpath = os.path.join(root, fname)
+            try:
+                with open(fpath, encoding='utf-8', errors='replace') as f:
+                    for line in f:
+                        m = pattern.match(line)
+                        if m:
+                            return f'#include {m.group(1)}'
+            except OSError:
+                continue
     return ""
