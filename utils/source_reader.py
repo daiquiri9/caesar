@@ -449,11 +449,17 @@ def extract_interfaces_structural(project_path: str) -> dict:
             ext = os.path.splitext(fname)[1].lower()
             if ext in SOURCE_EXTENSIONS:
                 source_files.append(os.path.join(root, fname))
+            elif fname.endswith(".h.bak"):
+                # docker_manager 重命名冲突头文件为 .bak，但声明仍然有效
+                source_files.append(os.path.join(root, fname))
 
     logger.info(f"tree-sitter 分析 {len(source_files)} 个源文件...")
 
     for fpath in source_files:
         rel_path = os.path.relpath(fpath, project_path)
+        # .h.bak → .h，让下游过滤规则（"只保留 .h"）正常工作
+        if rel_path.endswith(".h.bak"):
+            rel_path = rel_path[:-4]  # strip ".bak"
         symbols = parse_c_file(fpath)
 
         for sym in symbols:
