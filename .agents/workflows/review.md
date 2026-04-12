@@ -99,6 +99,13 @@ description: 代码检视 - 从 Harness Engineering、设计模式和工程质�
 - [ ] prompt 文件（`.md`）中定义的字段/格式是否与代码中的 dataclass 一致？
 - [ ] 配置文件示例（`*.example`）是否与实际配置格式同步？
 
+#### 2l. 被测项目源码只读
+> 背景：docker_manager 曾在容器内 `mv .h .h.bak` 重命名被测项目头文件，通过 volume 挂载穿透到宿主机，导致 tree-sitter 丢失 14 个 API 声明。
+
+- [ ] 是否有代码对 `workspace/<project>/`（被测项目源码）执行写操作？（包括 rename/delete/overwrite/append）
+- [ ] 容器内执行的 shell 脚本是否对挂载的源码目录有 `mv`/`rm`/`sed -i`/`chmod` 等操作？
+- [ ] 需要修改源文件时，是否改用**编译参数**（`-I`/`-isystem`）或**复制到临时目录**的方式？
+
 
 ## 执行步骤
 

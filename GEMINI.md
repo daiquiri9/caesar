@@ -127,3 +127,35 @@ LLM prompt 中的约束 **不能与代码逻辑矛盾**：
 1. 在 `rules.py` 添加 `FixRule(id=..., wrong=..., right=..., reason=..., auto_fix=[...])`
 2. 不需要改 `auto_fixer.py`（自动循环执行）
 3. 不需要改 `designer_code.md`（`{{FIX_RULES}}` 占位符自动注入）
+
+---
+
+## 8. 被测项目源码只读 ⛔
+
+`workspace/<project>/` 下的被测软件包**原始源代码和文件禁止任何修改**，包括：
+
+- 重命名（如 `.h` → `.h.bak`）
+- 删除、覆盖、追加内容
+- 通过容器 volume 挂载间接修改（容器内 `mv`/`rm`/`sed -i` 会穿透到宿主机）
+
+### 允许的操作
+
+| 操作 | 目标 | 说明 |
+|------|------|------|
+| 读取/分析 | `workspace/<project>/` | source_reader、context_builder |
+| 生成/修改 | `workspace/<project>_test/` | 测试用例、state.json、report |
+| 复制到 test 目录 | `workspace/lib/` | 公共测试库部署 |
+| 容器内编译 | `/tmp/` | 编译产物放临时目录 |
+
+### 判断标准
+
+- 任何对 `workspace/<project>/` 的**写操作**（无论直接还是间接）都是 bug
+- 需要解决头文件冲突等问题时，**改编译参数**（`-I`/`-isystem`/`-idirafter`），不改源文件
+- 需要预处理源码时，**复制到临时目录**再操作，不改原件
+
+### 历史教训
+
+`docker_manager` 曾将源码头文件 `.h` → `.h.bak` 避免与 devel 包冲突，导致：
+1. tree-sitter 扫描丢失 14 个公开 API 声明
+2. 接口数从 22 骤降到 8
+3. 触发 `.h.bak` 兜底 hack 的连锁问题
