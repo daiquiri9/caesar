@@ -253,7 +253,7 @@ class AnalyzerAgent(BaseAgent):
             cli_tools: detect_cli_tools 返回的工具列表
 
         Returns:
-            CLI 接口 dict 列表（可直接追加到 interfaces["interfaces"]）
+            CLI 接口 InterfaceInfo 列表（可直接追加到 catalog.interfaces）
         """
         # 收集所有工具的源码上下文
         contexts = []
@@ -311,10 +311,10 @@ class AnalyzerAgent(BaseAgent):
                 if tool["name"] == iface["name"]:
                     iface["file"] = tool["source"]
                     break
-            results.append(iface)
+            results.append(InterfaceInfo.from_dict(iface))
 
         logger.info(
             f"[Analyzer] CLI 接口提取完成: "
-            f"{', '.join(r['name'] for r in results)}"
+            f"{', '.join(r.name for r in results)}"
         )
         return results
