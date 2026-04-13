@@ -75,8 +75,7 @@ class ReviewerAgent(BaseAgent):
         all_issues: list[dict] = []
 
         # 阶段 1: 覆盖性（只检查该接口）
-        single_iface = {"interfaces": [interface_info]}
-        cov = self._check_coverage(single_iface, test_dir)
+        cov = self._check_coverage([interface_info], test_dir)
         all_issues.extend(cov.get("issues", []))
 
         # 阶段 2: 语法
@@ -108,13 +107,15 @@ class ReviewerAgent(BaseAgent):
         )
         return report.to_dict()
 
-    def _check_coverage(self, interfaces: dict, test_dir: str) -> dict:
+    def _check_coverage(
+        self, interfaces: list[InterfaceInfo], test_dir: str
+    ) -> dict:
         """覆盖性检查：纯 Python 文件名匹配，不依赖 LLM"""
         test_files = set(self._list_test_files(test_dir))
         issues = []
 
-        for iface in interfaces.get("interfaces", []):
-            iface_name = iface.get("name", "unknown")
+        for iface in interfaces:
+            iface_name = iface.name
             safe_name = sanitize_name(iface_name)
 
             for cat in ACTIVE_CATEGORIES:
