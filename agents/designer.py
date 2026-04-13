@@ -16,6 +16,7 @@ import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict
 
 from agents.base import BaseAgent
 from constants import (
@@ -33,6 +34,7 @@ from constants import (
 )
 from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
+from models import InterfaceCatalog, InterfaceInfo
 from utils.context_builder import build_interface_context, format_context_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ class DesignerAgent(BaseAgent):
 
     def supplement(
         self,
-        iface: dict,
+        iface: InterfaceInfo,
         output_dir: str,
         coverage_gaps: list[dict],
         coverage_summary: dict | None = None,
@@ -80,7 +82,7 @@ class DesignerAgent(BaseAgent):
         if not coverage_gaps:
             return []
 
-        iface_name = iface.get("name", "unknown")
+        iface_name = iface.name
         safe_name = sanitize_name(iface_name)
         self._valid_interfaces = {safe_name}
 
@@ -163,7 +165,7 @@ class DesignerAgent(BaseAgent):
                 continue
 
             # 推导文件类型
-            iface_type = iface.get("type", "api")
+            iface_type = iface.type or "function"
             if iface_type == "cli":
                 ext = "sh"
             else:
@@ -191,7 +193,7 @@ class DesignerAgent(BaseAgent):
 
     def fix(
         self,
-        interfaces: dict,
+        catalog: InterfaceCatalog,
         output_dir: str,
         feedback: list[dict],
         structural: dict | None = None,
@@ -200,7 +202,7 @@ class DesignerAgent(BaseAgent):
         """根据反馈修复测试用例
 
         Args:
-            interfaces: 接口清单
+            catalog: 接口清单（InterfaceCatalog）
             output_dir: 输出目录 ([proj]_test/)
             feedback: reviewer/runner 反馈的问题列表
             structural: tree-sitter 结构化分析数据（精准上下文用）
@@ -212,10 +214,9 @@ class DesignerAgent(BaseAgent):
         self._structural = structural or {}
         self._project_path = project_path or ""
         self._knowledge = load_knowledge(output_dir)
-        project_name = interfaces.get("project", "unknown")
-        interface_list = interfaces.get("interfaces", [])
+        project_name = catalog.project
         self._valid_interfaces = {
-            sanitize_name(i.get("name", "")) for i in interface_list
+            sanitize_name(i.name) for i in catalog.interfaces
         } - {""}
         logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
 
@@ -224,7 +225,7 @@ class DesignerAgent(BaseAgent):
 
         logger.info(f"[Designer] 修复模式，{len(feedback)} 个问题需要修正")
         written_files = self._fix_test_cases(
-            project_name, interfaces, feedback, output_dir
+            project_name, catalog, feedback, output_dir
         )
 
         logger.info(f"[Designer] 生成完成，共 {len(written_files)} 个测试文件")
@@ -233,7 +234,7 @@ class DesignerAgent(BaseAgent):
     def generate_interface(
         self,
         project_name: str,
-        interface: dict,
+        interface: InterfaceInfo,
         output_dir: str,
         structural: dict | None = None,
         project_path: str | None = None,
@@ -244,7 +245,7 @@ class DesignerAgent(BaseAgent):
 
         Args:
             project_name: 项目名
-            interface: 接口信息 dict
+            interface: 接口信息（InterfaceInfo）
             output_dir: 输出目录
             structural: tree-sitter 结构化分析数据
             project_path: 项目源码路径
@@ -257,7 +258,7 @@ class DesignerAgent(BaseAgent):
         os.makedirs(output_dir, exist_ok=True)
         self._deploy_libs(output_dir)
 
-        iface_name = interface.get("name", "unknown")
+        iface_name = interface.name
         self._valid_interfaces.add(sanitize_name(iface_name))
         logger.info(f"[Designer] 生成接口 {iface_name} 的测试用例")
 
@@ -297,12 +298,12 @@ class DesignerAgent(BaseAgent):
     def _generate_one(
         self,
         project_name: str,
-        interface: dict,
+        interface: InterfaceInfo,
         category: str,
         output_dir: str,
     ) -> list[dict]:
         """为单个接口的单个类型生成测试用例（两阶段：先文本设计 → 后代码实现）"""
-        iface_name = interface.get("name", "unknown")
+        iface_name = interface.name
         safe_name = sanitize_name(iface_name)
 
         # ── 阶段 1: 生成文本用例（测试设计） ──
@@ -344,14 +345,14 @@ class DesignerAgent(BaseAgent):
     # ── 两阶段内部方法 ──
 
     def _generate_text(
-        self, project_name: str, interface: dict, category: str
+        self, project_name: str, interface: InterfaceInfo, category: str
     ) -> str:
         """阶段 1: 生成文本测试设计（markdown）
 
         让 LLM 先 "想清楚要测什么"，产出结构化的测试方案。
         """
-        iface_text = json.dumps(interface, ensure_ascii=False, indent=2)
-        iface_name = interface.get("name", "unknown")
+        iface_text = json.dumps(asdict(interface), ensure_ascii=False, indent=2)
+        iface_name = interface.name
         safe_name = sanitize_name(iface_name)
         cat_desc = TEST_CATEGORIES
 
@@ -362,10 +363,10 @@ class DesignerAgent(BaseAgent):
 {iface_text}
 """
         # CLI 接口：注入命令行测试策略
-        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+        is_cli = interface.type == INTERFACE_TYPE_CLI
         if is_cli:
-            cmd = interface.get("command", iface_name)
-            usage = interface.get("usage", "")
+            cmd = interface.command or iface_name
+            usage = interface.usage or ""
             user_message += f"""
 ## CLI 测试策略
 
@@ -426,7 +427,7 @@ class DesignerAgent(BaseAgent):
     def _generate_code(
         self,
         project_name: str,
-        interface: dict,
+        interface: InterfaceInfo,
         category: str,
         text_design: str,
     ) -> dict | None:
@@ -434,7 +435,7 @@ class DesignerAgent(BaseAgent):
 
         把阶段 1 的测试方案作为 "规格说明"，让 LLM 翻译成代码。
         """
-        iface_name = interface.get("name", "unknown")
+        iface_name = interface.name
         safe_name = sanitize_name(iface_name)
         cat_desc = TEST_CATEGORIES
 
@@ -463,9 +464,9 @@ class DesignerAgent(BaseAgent):
 7. 每个测试点对应设计方案中的一个步骤
 """
         # CLI 接口：强制 .sh + CLI 测试规范
-        is_cli = interface.get("type") == INTERFACE_TYPE_CLI
+        is_cli = interface.type == INTERFACE_TYPE_CLI
         if is_cli:
-            cmd = interface.get("command", iface_name)
+            cmd = interface.command or iface_name
             user_message += f"""
 ## CLI 测试规范
 
@@ -519,7 +520,7 @@ assert_succ "output contains myvalue"
     def _fix_test_cases(
         self,
         project_name: str,
-        interfaces: dict,
+        catalog: InterfaceCatalog,
         feedback: list[dict],
         output_dir: str,
     ) -> list[dict]:
@@ -641,8 +642,6 @@ assert_succ "output contains myvalue"
         # 处理通用问题（无特定文件的反馈，如覆盖性 gap）
         if generic_issues and not files_to_fix:
             logger.info(f"[Designer] 处理 {len(generic_issues)} 个通用问题")
-            interface_list = interfaces.get("interfaces", [])
-
             # 从 feedback 提取需要生成的接口+类型
             tasks_to_gen = []
             for issue in generic_issues:
@@ -652,8 +651,8 @@ assert_succ "output contains myvalue"
                 for cat in TEST_CATEGORY_KEYS:
                     if cat in detail:
                         # 找到对应接口
-                        for iface in interface_list:
-                            if iface.get("name") == iface_name:
+                        for iface in catalog.interfaces:
+                            if iface.name == iface_name:
                                 tasks_to_gen.append((iface, cat))
                                 break
 
@@ -666,7 +665,7 @@ assert_succ "output contains myvalue"
                         )
                         all_written.extend(written)
                     except Exception as e:
-                        logger.error(f"[Designer] 生成失败: {iface.get('name')}/{cat}: {e}")
+                        logger.error(f"[Designer] 生成失败: {iface.name}/{cat}: {e}")
             else:
                 # 无法定位具体缺失，跳过（不再 fallback 全量重生成）
                 logger.warning(

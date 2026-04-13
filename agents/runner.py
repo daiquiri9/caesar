@@ -13,7 +13,7 @@ from agents.base import BaseAgent
 from constants import DOCKER_BASE_PACKAGES, STANDARD_C_HEADERS, SYS_HEADER_DIRS
 from coverage import find_source_file, parse_lcov, summarize_coverage
 from llm_client import LLMClient
-from models import RunReport, TestResult
+from models import InterfaceInfo, RunReport, TestResult
 from utils.docker_manager import DockerManager
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ class RunnerAgent(BaseAgent):
         self,
         test_dir: str,
         test_files: list[dict],
-        iface: dict,
+        iface: InterfaceInfo,
         structural: dict,
         project_path: str | None = None,
     ) -> dict:
@@ -105,7 +105,7 @@ class RunnerAgent(BaseAgent):
 
         Args:
             test_files: 只传当前接口的 .c 测试文件
-            iface: 接口信息（含 name）
+            iface: 接口信息（InterfaceInfo）
             structural: tree-sitter 结构化数据（含 all_functions）
             project_path: 项目源码目录
 
@@ -116,7 +116,7 @@ class RunnerAgent(BaseAgent):
                 "coverage_summary": {...},    # 函数/分支覆盖数字
             }
         """
-        iface_name = iface.get("name", "")
+        iface_name = iface.name
         project_name = os.path.basename(os.path.abspath(project_path)) if project_path else ""
 
         # 找到函数定义的 .c 源文件（容器内绝对路径）

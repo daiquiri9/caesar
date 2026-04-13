@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import re
-from dataclasses import asdict
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
@@ -360,9 +359,6 @@ class Orchestrator:
             if tf["filename"].startswith(f"test_{safe_name}_")
         ]
 
-        iface_dict = asdict(interface)
-        catalog_dict = catalog.to_dict()
-
         if existing_files and prior_feedback:
             # 已有文件 + 全量验证失败反馈 → 跳过生成，直接修复
             logger.info(
@@ -370,13 +366,13 @@ class Orchestrator:
                 f"{len(prior_feedback)} 条反馈，跳过生成直接修复"
             )
             self._fix_and_merge(
-                catalog_dict, structural, prior_feedback, all_test_files,
+                catalog, structural, prior_feedback, all_test_files,
             )
         else:
             # 首次生成
             try:
                 test_files = self.designer.generate_interface(
-                    self.project_name, iface_dict, self.output_dir,
+                    self.project_name, interface, self.output_dir,
                     structural=structural, project_path=self.project_path,
                 )
             except Exception as e:
@@ -391,15 +387,15 @@ class Orchestrator:
 
         # --- Review + Run 闭环 ---
         return self._review_run_loop(
-            iface_name, iface_dict, catalog_dict, structural, all_test_files,
+            iface_name, interface, catalog, structural, all_test_files,
             skip_llm_review=is_retry,
         )
 
     def _review_run_loop(
         self,
         iface_name: str,
-        interface: dict,
-        interfaces: dict,
+        interface: InterfaceInfo,
+        catalog: InterfaceCatalog,
         structural: dict,
         all_test_files: list[dict],
         skip_llm_review: bool = False,
@@ -418,7 +414,7 @@ class Orchestrator:
                 self._accumulate_knowledge(issues, "reviewer", fix_round)
                 if fix_round < self.MAX_FIX_PER_INTERFACE:
                     self._fix_and_merge(
-                        interfaces, structural, issues, all_test_files,
+                        catalog, structural, issues, all_test_files,
                     )
                     is_first_gen = False
                     continue
@@ -460,7 +456,7 @@ class Orchestrator:
 
             if fix_round < self.MAX_FIX_PER_INTERFACE:
                 self._fix_and_merge(
-                    interfaces, structural, failures, all_test_files,
+                    catalog, structural, failures, all_test_files,
                 )
                 is_first_gen = False
             else:
@@ -471,14 +467,14 @@ class Orchestrator:
 
     def _fix_and_merge(
         self,
-        interfaces: dict,
+        catalog: InterfaceCatalog,
         structural: dict,
         feedback: list[dict],
         all_test_files: list[dict],
     ) -> None:
         """调用 Designer 修复并合并结果到 all_test_files（含 auto_fix）"""
         fix_files = self.designer.fix(
-            interfaces, self.output_dir, feedback=feedback,
+            catalog, self.output_dir, feedback=feedback,
             structural=structural, project_path=self.project_path,
         )
         self._merge_test_files(all_test_files, fix_files)
@@ -594,7 +590,6 @@ class Orchestrator:
             tf for tf in all_test_files
             if tf["filename"].startswith(f"test_{safe_name}_")
         ]
-        iface_dict = asdict(interface)
         is_cli = interface.type == INTERFACE_TYPE_CLI
 
         coverage_gaps: list[dict] = []
@@ -613,14 +608,13 @@ class Orchestrator:
                         sh_contents.append(f.read())
                 except OSError:
                     pass
-            coverage_gaps = compute_cli_option_coverage(iface_dict, sh_contents)
+            coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
 
-            total_opts = len(interface.options)
-            iface_dict["coverage_summary"] = {
+            total_opts = len(interface.options or [])
+            coverage_summary = {
                 "total_options": total_opts,
-                "covered_options": total_opts - len(coverage_gaps)
+                "covered_options": total_opts - len(coverage_gaps),
             }
-            iface_dict["coverage_gaps"] = coverage_gaps
 
             if coverage_gaps:
                 logger.info(
@@ -636,14 +630,11 @@ class Orchestrator:
             try:
                 cov_result = self.runner.run_with_coverage(
                     self.output_dir, c_files,
-                    iface=iface_dict, structural=structural,
+                    iface=interface, structural=structural,
                     project_path=self.project_path,
                 )
                 coverage_gaps = cov_result.get("coverage_gaps", [])
                 coverage_summary = cov_result.get("coverage_summary", {})
-
-                iface_dict["coverage_summary"] = coverage_summary
-                iface_dict["coverage_gaps"] = coverage_gaps
 
                 if coverage_gaps:
                     logger.info(
@@ -661,7 +652,7 @@ class Orchestrator:
         # 补充用例
         try:
             new_files = self.designer.supplement(
-                iface=iface_dict,
+                iface=interface,
                 output_dir=self.output_dir,
                 coverage_gaps=coverage_gaps,
                 coverage_summary=coverage_summary or None,

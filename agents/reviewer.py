@@ -26,7 +26,7 @@ from constants import (
 )
 from knowledge import KNOWLEDGE_CODE_MATCHERS, load_knowledge, query_knowledge
 from llm_client import LLMClient
-from models import ReviewIssue, ReviewReport, schema_example
+from models import InterfaceInfo, ReviewIssue, ReviewReport, schema_example
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class ReviewerAgent(BaseAgent):
     def review_interface(
         self,
         interface_name: str,
-        interface_info: dict,
+        interface_info: InterfaceInfo,
         test_dir: str,
         is_first_gen: bool = True,
     ) -> dict:
@@ -56,7 +56,7 @@ class ReviewerAgent(BaseAgent):
 
         Args:
             interface_name: 接口名
-            interface_info: 接口信息 dict（含 name 字段）
+            interface_info: 接口信息（InterfaceInfo）
             test_dir: 测试用例目录
             is_first_gen: 是否为首次生成（首次做 LLM 审查，修复轮跳过）
 

@@ -10,9 +10,15 @@
     compute_cli_option_coverage(iface, sh_contents) → 未覆盖选项列表
 """
 
+from __future__ import annotations
+
 import contextlib
 import logging
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from models import InterfaceInfo
 
 logger = logging.getLogger(__name__)
 
@@ -129,18 +135,20 @@ def summarize_coverage(lcov_text: str, src_file: str) -> dict:
 
 # ─── CLI 覆盖率（选项覆盖率）──────────────────────────────────────────────────
 
-def compute_cli_option_coverage(iface: dict, sh_contents: list[str]) -> list[dict]:
+def compute_cli_option_coverage(
+    iface: InterfaceInfo, sh_contents: list[str]
+) -> list[dict]:
     """计算 CLI 选项覆盖率，返回未覆盖的选项列表。
 
     Args:
-        iface: CLI 接口 dict（含 options 列表，每项有 flag/long 字段）
+        iface: CLI 接口（InterfaceInfo，含 options 列表）
         sh_contents: 已生成的 .sh 测试文件内容列表
 
     Returns:
         未覆盖选项列表，每条：
         {"flag": "-h", "long": "--help", "desc": "..."}
     """
-    options: list[dict] = iface.get("options", [])
+    options: list[dict] = iface.options or []
     if not options:
         return []
 
