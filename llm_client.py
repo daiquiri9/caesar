@@ -202,10 +202,11 @@ class LLMClient:
 
             except requests.exceptions.RequestException as e:
                 err_str = str(e).lower()
-                # 超时、代理不可达、SSL 断连都视为端点级故障 → 触发降级计数
+                # 超时、代理不可达、SSL 断连、429 限流都视为端点级故障 → 触发降级计数
                 is_endpoint_failure = any(kw in err_str for kw in (
                     "timed out", "timeout", "proxyerror", "proxy",
                     "ssleof", "ssl:", "remotedisconnected",
+                    "429", "too many requests", "rate limit",
                 ))
                 if is_endpoint_failure:
                     self._record_timeout()
