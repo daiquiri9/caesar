@@ -531,10 +531,21 @@ class Orchestrator:
         logger.info(f"最终报告已保存: {report_text_path}")
 
     def _load_state(self) -> dict:
-        """加载上次运行状态（支持断点续跑）"""
-        if os.path.isfile(self.state_file):
+        """加载上次运行状态（支持断点续跑）
+
+        优先加载 state.json，如果不存在则尝试从 state.json.bak 恢复。
+        """
+        target = self.state_file
+        bak = self.state_file + ".bak"
+
+        if not os.path.isfile(target) and os.path.isfile(bak):
+            logger.warning("state.json 不存在，从 .bak 自动恢复")
+            import shutil
+            shutil.copy2(bak, target)
+
+        if os.path.isfile(target):
             try:
-                with open(self.state_file, encoding="utf-8") as f:
+                with open(target, encoding="utf-8") as f:
                     state = json.load(f)
                 logger.info(
                     f"恢复上次状态: 第 {state.get('current_round', 0)} 轮, "
@@ -554,8 +565,21 @@ class Orchestrator:
         return InterfaceCatalog.from_dict(raw)
 
     def _save_state(self, state: dict):
-        """保存当前运行状态（原子写入：先写临时文件再 rename，防止中途 kill 导致损坏）"""
+        """保存当前运行状态（原子写入 + 自动备份）
+
+        写入前自动将现有 state.json 备份为 state.json.bak，
+        防止误删或损坏时无法恢复。
+        """
         os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
+        # 备份上一份 state（覆盖旧 .bak）
+        if os.path.isfile(self.state_file):
+            bak_path = self.state_file + ".bak"
+            try:
+                import shutil
+                shutil.copy2(self.state_file, bak_path)
+            except OSError:
+                pass  # 备份失败不影响主流程
+        # 原子写入：先写临时文件再 rename，防止中途 kill 导致损坏
         tmp_path = self.state_file + ".tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
