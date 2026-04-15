@@ -262,6 +262,7 @@ class Orchestrator:
                 )
                 completed -= failed_interfaces
 
+            self._run_coverage_phase(catalog, all_test_files, structural)
             self._generate_final_report(catalog, all_test_files, run_result)
             self._save_state({
                 "interfaces": catalog.to_dict(),
@@ -278,28 +279,7 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
-        # === 覆盖率补充阶段（--coverage 模式）===
-        if self.coverage_enabled:
-            logger.info("")
-            logger.info("=" * 40)
-            logger.info("阶段 4: 覆盖率补充")
-            logger.info("=" * 40)
-            for iface in catalog.interfaces:
-                safe_name = sanitize_name(iface.name)
-                # 跳过没有通过测试的接口
-                has_passed_tests = any(
-                    tf["filename"].startswith(f"test_{safe_name}_")
-                    for tf in all_test_files
-                )
-                if not has_passed_tests:
-                    continue
-                try:
-                    self._run_coverage_supplement(
-                        iface.name, iface, all_test_files, structural
-                    )
-                except Exception as e:
-                    logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
-
+        self._run_coverage_phase(catalog, all_test_files, structural)
         self._generate_final_report(catalog, all_test_files, run_result)
         self._save_state({
             "interfaces": catalog.to_dict(),
@@ -615,6 +595,36 @@ class Orchestrator:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp_path, self.state_file)
+
+    def _run_coverage_phase(
+        self,
+        catalog: InterfaceCatalog,
+        all_test_files: list[dict],
+        structural: dict,
+    ) -> None:
+        """覆盖率补充阶段：对所有有通过测试的接口采集覆盖率并补充用例"""
+        if not self.coverage_enabled:
+            return
+
+        logger.info("")
+        logger.info("=" * 40)
+        logger.info("阶段 4: 覆盖率补充")
+        logger.info("=" * 40)
+
+        for iface in catalog.interfaces:
+            safe_name = sanitize_name(iface.name)
+            has_passed_tests = any(
+                tf["filename"].startswith(f"test_{safe_name}_")
+                for tf in all_test_files
+            )
+            if not has_passed_tests:
+                continue
+            try:
+                self._run_coverage_supplement(
+                    iface.name, iface, all_test_files, structural
+                )
+            except Exception as e:
+                logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
 
     def _load_structural(self) -> dict:
         """加载 tree-sitter 结构化分析数据（供 context_builder 精准上下文注入）"""
