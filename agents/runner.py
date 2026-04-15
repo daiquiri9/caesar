@@ -150,12 +150,14 @@ class RunnerAgent(BaseAgent):
         # 解析 .lcov 文件（每个 .c 测试一个）
         all_gaps: list[dict] = []
         summary: dict = {}
+        lcov_found = False
         for tf in c_files:
             basename = os.path.splitext(tf["filename"])[0]
             lcov_path = os.path.join(os.path.abspath(test_dir), f"{basename}.lcov")
             if not os.path.exists(lcov_path):
-                logger.debug(f"[Runner][Coverage] 未找到 {lcov_path}")
+                logger.warning(f"[Runner][Coverage] 未找到 {lcov_path}")
                 continue
+            lcov_found = True
             with open(lcov_path, encoding="utf-8", errors="replace") as f:
                 lcov_text = f.read()
             # 用相对路径后缀匹配
@@ -169,6 +171,12 @@ class RunnerAgent(BaseAgent):
                 f"行覆盖 {sm.get('lines_covered',0)}/{sm.get('lines_total',0)}, "
                 f"分支覆盖 {sm.get('branches_covered',0)}/{sm.get('branches_total',0)}, "
                 f"未覆盖条目 {len(gaps)} 个"
+            )
+
+        if not lcov_found:
+            logger.warning(
+                f"[Runner][Coverage] {len(c_files)} 个测试文件均未产生 .lcov，"
+                "覆盖率编译可能失败"
             )
 
         # 标准模式结果（用于 orchestrator 决策）
@@ -186,6 +194,7 @@ class RunnerAgent(BaseAgent):
             "run_result": run_result,
             "coverage_gaps": all_gaps,
             "coverage_summary": summary,
+            "no_data": not lcov_found,
         }
 
     def _prepare_image(self, test_dir: str, test_files: list[dict],

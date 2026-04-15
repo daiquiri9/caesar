@@ -701,6 +701,13 @@ class Orchestrator:
                 coverage_gaps = cov_result.get("coverage_gaps", [])
                 coverage_summary = cov_result.get("coverage_summary", {})
 
+                if cov_result.get("no_data"):
+                    logger.warning(
+                        f"[Coverage] API {iface_name}: "
+                        "覆盖率数据不可用（lcov 未生成），跳过补充"
+                    )
+                    return
+
                 if coverage_gaps:
                     logger.info(
                         f"[Coverage] API {iface_name}: "
