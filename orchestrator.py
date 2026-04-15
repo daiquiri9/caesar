@@ -278,6 +278,28 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
+        # === 覆盖率补充阶段（--coverage 模式）===
+        if self.coverage_enabled:
+            logger.info("")
+            logger.info("=" * 40)
+            logger.info("阶段 4: 覆盖率补充")
+            logger.info("=" * 40)
+            for iface in catalog.interfaces:
+                safe_name = sanitize_name(iface.name)
+                # 跳过没有通过测试的接口
+                has_passed_tests = any(
+                    tf["filename"].startswith(f"test_{safe_name}_")
+                    for tf in all_test_files
+                )
+                if not has_passed_tests:
+                    continue
+                try:
+                    self._run_coverage_supplement(
+                        iface.name, iface, all_test_files, structural
+                    )
+                except Exception as e:
+                    logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
+
         self._generate_final_report(catalog, all_test_files, run_result)
         self._save_state({
             "interfaces": catalog.to_dict(),
