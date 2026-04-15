@@ -49,7 +49,8 @@ class Orchestrator:
 
     def __init__(self, project_path: str, config: dict,
                  reuse_container: bool = False,
-                 coverage_enabled: bool = False):
+                 coverage_enabled: bool = False,
+                 clean: bool = False):
         self.project_path = os.path.abspath(project_path)
         self.project_name = os.path.basename(self.project_path)
         self.config = config
@@ -62,6 +63,14 @@ class Orchestrator:
 
         # 状态文件
         self.state_file = os.path.join(self.output_dir, "state.json")
+
+        # --clean: 备份并清除旧状态，从头开始
+        if clean and os.path.isfile(self.state_file):
+            import shutil
+            bak = self.state_file + ".bak"
+            shutil.copy2(self.state_file, bak)
+            os.remove(self.state_file)
+            logger.info("--clean: 已备份 state.json → .bak，从头开始")
 
         # 初始化 LLM 客户端
         self.llm = LLMClient(config)
