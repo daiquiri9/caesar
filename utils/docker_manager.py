@@ -687,6 +687,45 @@ echo "OE_SOURCE_READY=$DEST"
         # 已删除该逻辑：工具不应修改被测项目源码，且 _grep_include_directive 已能
         # 从源码提取正确的 #include 写法（如 <attr/attributes.h>），不会产生路径冲突。
 
+        # 覆盖率模式：在项目目录内用构建系统编译带仪测码的 .o 文件
+        # coverage_src_files 传来的是源文件路径，从中推导项目目录
+        cov_obj_var = ""  # shell 变量名，存放收集到的 .o/.a 路径
+        if coverage_mode and coverage_src_files:
+            # 从源文件路径推导项目目录：/workspace/attr/libattr/libattr.c → /workspace/attr
+            src = coverage_src_files[0]
+            # 取 /workspace/XXXX 部分
+            ws_parts = src.split("/workspace/")
+            if len(ws_parts) > 1:
+                proj_name = ws_parts[1].split("/")[0]
+                proj_dir = f"/workspace/{proj_name}"
+            else:
+                proj_dir = os.path.dirname(src)
+
+            cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
+            cov_obj_var = "_COV_OBJS"
+
+            parts.append("# ── 覆盖率构建：在项目目录内编译带仪测码的目标文件 ──")
+            parts.append("_COV_BUILD_OK=0")
+            parts.append("_COV_OBJS=''")
+            parts.append(
+                f"(cd {proj_dir} && "
+                # autotools: 需要 configure 生成 config.h
+                f"(test -f configure || autoreconf -fi 2>/dev/null || bash autogen.sh 2>/dev/null || true) && "
+                f"(test -f Makefile || CC=clang CFLAGS='{cov_flags} -g -O0' "
+                f"./configure --quiet 2>/dev/null) && "
+                f"make CC=clang CFLAGS='{cov_flags} -g -O0' -j$(nproc) 2>&1 | tail -3"
+                f") && _COV_BUILD_OK=1"
+            )
+            # 收集所有 .o 文件（排除 test/example 目录中的）
+            parts.append(
+                f"if [ $_COV_BUILD_OK -eq 1 ]; then "
+                f"_COV_OBJS=$(find {proj_dir} -name '*.o' "
+                f"! -path '*/test/*' ! -path '*/.libs/lt-*' 2>/dev/null "
+                f"| tr '\\n' ' '); "
+                f"echo \"[Coverage] 收集到 .o 文件: $_COV_OBJS\"; "
+                f"fi"
+            )
+
         for tf in test_files:
             filename = tf["filename"]
             file_type = tf.get("type", "c")
@@ -702,16 +741,17 @@ echo "OE_SOURCE_READY=$DEST"
                     f"--checks='{tidy_checks}' "
                     f"{filename} -- {include_flags} -Wall 2>/dev/null || true"
                 )
-                # 覆盖率模式：直接编译库源文件（不链接 .so），加覆盖仪测码
+                # 覆盖率模式：链接已仪测的 .o 文件
                 if coverage_mode and coverage_src_files:
-                    extra_srcs = " ".join(coverage_src_files)
                     cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
                     compile_cmd = (
-                        f"clang {cov_flags} -o {basename} {filename} {extra_srcs} "
+                        f"clang {cov_flags} -o {basename} {filename} "
+                        f"${cov_obj_var} "
                         f"{include_flags} "
                         f"-Wall -Wno-error -lpthread {link_flags}"
                     )
                     parts.append(
+                        f"if [ $_COV_BUILD_OK -eq 1 ]; then "
                         f"(({compile_cmd} 2>&1) && "
                         f"(LLVM_PROFILE_FILE={basename}.profraw "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1; "
@@ -722,7 +762,22 @@ echo "OE_SOURCE_READY=$DEST"
                         f"-instr-profile={basename}.profdata "
                         f"--format=lcov > {basename}.lcov 2>/dev/null; "
                         f"exit $_cov_exit)); "
-                        f"echo '{self._MARKER_END} {filename}' $?"
+                        f"echo '{self._MARKER_END} {filename}' $?; "
+                        f"else "
+                        # 构建失败时回退到标准模式
+                        f"echo '[Coverage] 构建失败，回退标准模式' >&2; "
+                    )
+                    # 回退的标准编译
+                    std_compile = (
+                        f"clang -o {basename} {filename} "
+                        f"{include_flags} "
+                        f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
+                    )
+                    parts.append(
+                        f"({std_compile} 2>&1 && "
+                        f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
+                        f"echo '{self._MARKER_END} {filename}' $?; "
+                        f"fi"
                     )
                 else:
                     # 标准模式：链接 .so
