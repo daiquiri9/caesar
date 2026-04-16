@@ -754,7 +754,7 @@ echo "OE_SOURCE_READY=$DEST"
                     compile_cmd = (
                         f"clang {cov_flags} -o {basename} {filename} "
                         f"${cov_obj_var} "
-                        f"{include_flags} "
+                        f"{include_flags} -DEXPORT= "
                         f"-Wall -Wno-error -lpthread {link_flags}"
                     )
                     parts.append(
