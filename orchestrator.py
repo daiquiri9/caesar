@@ -729,6 +729,8 @@ class Orchestrator:
                 coverage_gaps=coverage_gaps,
                 coverage_summary=coverage_summary or None,
                 existing_test_files=iface_test_files,
+                structural=structural,
+                project_path=self.project_path,
             )
         except Exception as e:
             logger.warning(f"[Coverage] 补充用例生成失败 ({iface_name}): {e}")

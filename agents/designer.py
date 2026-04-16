@@ -66,6 +66,8 @@ class DesignerAgent(BaseAgent):
         coverage_gaps: list[dict],
         coverage_summary: dict | None = None,
         existing_test_files: list[dict] | None = None,
+        structural: dict | None = None,
+        project_path: str | None = None,
     ) -> list[dict]:
         """根据覆盖率 gaps 补充测试用例。
 
@@ -99,16 +101,50 @@ class DesignerAgent(BaseAgent):
         # 准备 prompt
         prompt_template = self._load_prompt("designer_supplement.md")
 
+        # 读取源文件行内容（用于注释 gap 对应的代码）
+        src_lines: dict[int, str] = {}
+        if project_path and structural:
+            from coverage import find_source_file
+            src_template = find_source_file(iface_name, structural)
+            if src_template:
+                proj_name = os.path.basename(os.path.abspath(project_path))
+                src_rel = src_template.replace("{project_name}", proj_name)
+                # 容器路径转宿主机路径: /workspace/attr/... → project_path/...
+                src_local = src_rel.replace(f"/workspace/{proj_name}", project_path)
+                try:
+                    with open(src_local, encoding="utf-8", errors="replace") as f:
+                        for lineno, line in enumerate(f, 1):
+                            src_lines[lineno] = line.rstrip()
+                except OSError:
+                    pass
+
+        # 精简 gaps：分支优先，限制总数（避免 prompt 爆炸）
+        MAX_GAPS = 30
+        branch_gaps = [g for g in coverage_gaps if g.get("type") == "branch"]
+        line_gaps = [g for g in coverage_gaps if g.get("type") == "line"]
+        cli_gaps = [g for g in coverage_gaps if g.get("type") not in ("branch", "line")]
+        selected = cli_gaps + branch_gaps[:MAX_GAPS]
+        if len(selected) < MAX_GAPS:
+            selected += line_gaps[:MAX_GAPS - len(selected)]
+
         gaps_text = ""
-        for i, gap in enumerate(coverage_gaps, 1):
+        total_skipped = len(coverage_gaps) - len(selected)
+        for i, gap in enumerate(selected, 1):
             if gap.get("type") in ("branch", "line"):
-                gaps_text += f"{i}. Line {gap['line']}: {gap['detail']}\n"
+                lineno = gap["line"]
+                code = src_lines.get(lineno, "")
+                if code:
+                    gaps_text += f"{i}. [{gap['type']}] Line {lineno}: `{code.strip()}`\n"
+                else:
+                    gaps_text += f"{i}. [{gap['type']}] Line {lineno}: {gap['detail']}\n"
             else:
                 # CLI option gap
                 flag = gap.get("flag", "")
                 long_ = gap.get("long", "")
                 desc = gap.get("desc", "")
                 gaps_text += f"{i}. Option {flag}/{long_}: {desc}\n"
+        if total_skipped > 0:
+            gaps_text += f"\n(... and {total_skipped} more uncovered items)\n"
 
         summary_text = ""
         if coverage_summary:
@@ -125,6 +161,26 @@ class DesignerAgent(BaseAgent):
             if tf["filename"].startswith(f"test_{safe_name}_")
         ) or "none"
 
+        # 构建接口签名上下文（API 接口最关键的信息）
+        api_context = ""
+        if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
+            ctx = build_interface_context(iface_name, structural, project_path)
+            api_context = format_context_for_prompt(ctx)
+
+        # 读取现有通过用例的代码作为参考
+        ref_code = ""
+        for tf in existing:
+            if tf["filename"].startswith(f"test_{safe_name}_"):
+                ref_path = os.path.join(output_dir, tf["filename"])
+                try:
+                    with open(ref_path, encoding="utf-8") as f:
+                        content = f.read()
+                    if len(content) < 8000:  # 避免过大
+                        ref_code = content
+                        break
+                except OSError:
+                    pass
+
         user_message = (
             prompt_template
             .replace("{{IFACE_NAME}}", iface_name)
@@ -133,6 +189,8 @@ class DesignerAgent(BaseAgent):
             .replace("{{EXISTING_FILES}}", existing_files_text)
             .replace("{{COVERAGE_SUMMARY}}", summary_text)
             .replace("{{COVERAGE_GAPS}}", gaps_text.strip())
+            .replace("{{API_CONTEXT}}", api_context)
+            .replace("{{REFERENCE_CODE}}", ref_code)
         )
 
         logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")

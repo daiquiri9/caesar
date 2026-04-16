@@ -171,11 +171,11 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     lines.append(f"  用例总数:       {tc.get('total', 0)}")
     lines.append(f"API 接口用例生成: {cv.get('rate', 'N/A')}  "
                  f"(Caesar {by_caesar} + 项目自带 {by_project})")
-                 
+
     if cv.get("cli_options_total", 0) > 0:
         lines.append(f"CLI 选项测试覆盖: {cv.get('cli_options_rate', 'N/A')}  "
                      f"({cv.get('cli_options_covered', 0)}/{cv.get('cli_options_total', 0)})")
-    
+
     lines.append("")
 
     if run_report:
