@@ -707,22 +707,29 @@ echo "OE_SOURCE_READY=$DEST"
             parts.append("# ── 覆盖率构建：在项目目录内编译带仪测码的目标文件 ──")
             parts.append("_COV_BUILD_OK=0")
             parts.append("_COV_OBJS=''")
+            # 安装构建依赖（autopoint 来自 gettext-devel，很多项目 configure.ac 需要）
+            parts.append(
+                f"{_YUM_INSTALL_CMD} gettext-devel > /dev/null 2>&1"
+            )
             parts.append(
                 f"(cd {proj_dir} && "
                 # autotools: 需要 configure 生成 config.h
-                f"(test -f configure || autoreconf -fi 2>/dev/null || bash autogen.sh 2>/dev/null || true) && "
+                f"(test -f configure || autoreconf -fi 2>&1 | tail -3 || "
+                f"bash autogen.sh 2>&1 | tail -3 || true) && "
+                f"test -f configure && "
                 f"(test -f Makefile || CC=clang CFLAGS='{cov_flags} -g -O0' "
-                f"./configure --quiet 2>/dev/null) && "
+                f"./configure --quiet 2>&1 | tail -5) && "
                 f"make CC=clang CFLAGS='{cov_flags} -g -O0' -j$(nproc) 2>&1 | tail -3"
-                f") && _COV_BUILD_OK=1"
+                f") && _COV_BUILD_OK=1 || "
+                f"echo '[Coverage] 项目构建失败' >&2"
             )
-            # 收集所有 .o 文件（排除 test/example 目录中的）
+            # 收集所有 .a 静态库（避免 .o 重复符号：libtool 生成 la-*.o 和 *.o 两份）
             parts.append(
                 f"if [ $_COV_BUILD_OK -eq 1 ]; then "
-                f"_COV_OBJS=$(find {proj_dir} -name '*.o' "
-                f"! -path '*/test/*' ! -path '*/.libs/lt-*' 2>/dev/null "
+                f"_COV_OBJS=$(find {proj_dir} -name '*.a' "
+                f"! -path '*/test/*' 2>/dev/null "
                 f"| tr '\\n' ' '); "
-                f"echo \"[Coverage] 收集到 .o 文件: $_COV_OBJS\"; "
+                f"echo \"[Coverage] 收集到静态库: $_COV_OBJS\"; "
                 f"fi"
             )
 
