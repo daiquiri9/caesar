@@ -70,7 +70,10 @@ class Orchestrator:
             bak = self.state_file + ".bak"
             shutil.copy2(self.state_file, bak)
             os.remove(self.state_file)
-            logger.info("--clean: 已备份 state.json → .bak，从头开始")
+            # 同时删除 .bak，避免 _load_state 自动恢复把 --clean 抵消
+            if os.path.isfile(bak):
+                os.remove(bak)
+            logger.info("--clean: 已备份 state.json → .bak 并清除，从头开始")
 
         # 初始化 LLM 客户端
         self.llm = LLMClient(config)
