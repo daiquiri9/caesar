@@ -669,6 +669,10 @@ echo "OE_SOURCE_READY=$DEST"
         parts: list[str] = []
         parts.append("_DYN_LIBS=''")
 
+        # 项目源码头文件可能用 EXPORT 等构建系统宏，独立编译时需定义为空
+        if include_flags:
+            include_flags += " -DEXPORT="
+
         # 安装额外依赖（仅 1 次）+ 动态推导 link flags
         if extra_packages:
             pkg_str = " ".join(extra_packages)
@@ -754,7 +758,7 @@ echo "OE_SOURCE_READY=$DEST"
                     compile_cmd = (
                         f"clang {cov_flags} -o {basename} {filename} "
                         f"${cov_obj_var} "
-                        f"{include_flags} -DEXPORT= "
+                        f"{include_flags} "
                         f"-Wall -Wno-error -lpthread {link_flags}"
                     )
                     parts.append(
