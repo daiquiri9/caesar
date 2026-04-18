@@ -3,9 +3,7 @@
 使用固定的 lcov 文本做 fixture，验证 parse_lcov 和 summarize_coverage。
 """
 
-import pytest
-from coverage import parse_lcov, summarize_coverage, _iter_target_lines
-
+from coverage import _iter_target_lines, parse_lcov, summarize_coverage
 
 # 标准 lcov fixture
 SAMPLE_LCOV = """\

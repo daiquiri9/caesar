@@ -4,6 +4,7 @@
 """
 
 import pytest
+
 from auto_fixer import fix_c_file, fix_sh_file
 
 

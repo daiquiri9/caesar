@@ -25,20 +25,22 @@ logger = logging.getLogger(__name__)
 
 # ─── API 覆盖率 ────────────────────────────────────────────────────────────────
 
-def find_source_file(iface_name: str, structural: dict) -> str | None:
+def find_source_file(iface_name: str, structural: dict, project_name: str = "") -> str | None:
     """从 tree-sitter all_functions 中找到函数定义所在的 .c 文件。
 
-    返回容器内路径，如 /workspace/attr/libattr/attr.c。
-    找不到返回 None。
+    Args:
+        iface_name: 函数名
+        structural: tree-sitter 结构化数据
+        project_name: 项目名（如 "attr"），用于构建容器内绝对路径
+
+    Returns:
+        容器内路径，如 /workspace/attr/libattr/attr.c。找不到返回 None。
     """
     for func in structural.get("all_functions", []):
         if func.get("name") == iface_name:
             rel = func.get("file", "")
             if rel.endswith(".c"):
-                # rel 是相对 project_path 的路径，转换为容器内绝对路径
-                # 格式: libattr/attr.c → /workspace/attr/libattr/attr.c
-                # 约定：容器内 /workspace/{project_name}/...
-                return f"/workspace/{{project_name}}/{rel}"
+                return f"/workspace/{project_name}/{rel}" if project_name else rel
     return None
 
 

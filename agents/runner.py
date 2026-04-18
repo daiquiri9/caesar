@@ -120,9 +120,8 @@ class RunnerAgent(BaseAgent):
         project_name = os.path.basename(os.path.abspath(project_path)) if project_path else ""
 
         # 找到函数定义的 .c 源文件（容器内绝对路径）
-        src_file_template = find_source_file(iface_name, structural)
-        if src_file_template:
-            src_file = src_file_template.replace("{project_name}", project_name)
+        src_file = find_source_file(iface_name, structural, project_name)
+        if src_file:
             coverage_src_files = [src_file]
             logger.info(f"[Runner][Coverage] 源文件: {src_file}")
         else:
@@ -161,7 +160,7 @@ class RunnerAgent(BaseAgent):
             with open(lcov_path, encoding="utf-8", errors="replace") as f:
                 lcov_text = f.read()
             # 用相对路径后缀匹配
-            src_rel = src_file_template.split("/workspace/")[1].split("/", 1)[-1] if src_file_template else ""
+            src_rel = src_file.split("/workspace/")[1].split("/", 1)[-1] if src_file else ""
             gaps = parse_lcov(lcov_text, src_rel)
             sm = summarize_coverage(lcov_text, src_rel)
             all_gaps.extend(gaps)

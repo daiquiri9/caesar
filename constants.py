@@ -100,6 +100,10 @@ DOCKER_BASE_PACKAGES = frozenset({
     "zlib-devel",
 })
 
+# 项目源码头文件可能用 EXPORT 等构建系统宏（用于 .so 可见性），
+# 独立编译测试用例时需定义为空
+BUILD_SYSTEM_MACRO_OVERRIDES = "-DEXPORT="
+
 # glibc-devel / POSIX 基础头文件（不需要额外 yum install 的）
 # 非此集合的 #include <xxx.h> 会通过 yum install '*/xxx.h' 自动解析依赖
 STANDARD_C_HEADERS = frozenset({

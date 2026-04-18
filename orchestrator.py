@@ -110,6 +110,8 @@ class Orchestrator:
 
     # 每接口最大修复轮次
     MAX_FIX_PER_INTERFACE = 3
+    # 全量验证失败后最多回环修复次数
+    MAX_FINAL_RETRIES = 2
 
     def run(self) -> bool:
         """执行完整的测试生成流程（逐接口闭环模式）
@@ -156,11 +158,11 @@ class Orchestrator:
         structural = self._load_structural()
 
         # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
-        MAX_FINAL_RETRIES = 2  # 全量验证失败后最多回环修复次数
         completed = set(state.get("completed_interfaces", []))
         all_test_files = state.get("test_files", [])
+        prev_failure_count = float("inf")
 
-        for final_round in range(MAX_FINAL_RETRIES + 1):
+        for final_round in range(self.MAX_FINAL_RETRIES + 1):
             # --- 阶段 2: 逐接口闭环 ---
             total = len(catalog.interfaces)
             for idx, iface in enumerate(catalog.interfaces, 1):
@@ -248,15 +250,23 @@ class Orchestrator:
                 failures, catalog.interfaces
             )
 
-            if failed_interfaces and final_round < MAX_FINAL_RETRIES:
-                completed -= failed_interfaces
-                # 将失败信息保存到 state.feedback，供回环修复时使用
-                state["feedback"] = failures
-                logger.info(
-                    f"全量验证失败，回环修复 {len(failed_interfaces)} 个接口: "
-                    f"{failed_interfaces}"
-                )
-                continue  # 回到阶段 2 只修失败接口
+            if failed_interfaces and final_round < self.MAX_FINAL_RETRIES:
+                # M-5: 收敛检测——如果失败数不减少则提前退出
+                current_failures = len(failures)
+                if current_failures >= prev_failure_count:
+                    logger.warning(
+                        f"修复未收敛（{current_failures} >= {prev_failure_count}），"
+                        f"提前退出"
+                    )
+                else:
+                    prev_failure_count = current_failures
+                    completed -= failed_interfaces
+                    state["feedback"] = failures
+                    logger.info(
+                        f"全量验证失败，回环修复 {len(failed_interfaces)} 个接口: "
+                        f"{failed_interfaces}"
+                    )
+                    continue  # 回到阶段 2 只修失败接口
 
             # 最后一轮仍有失败，保存并退出
             if failed_interfaces:
@@ -265,7 +275,7 @@ class Orchestrator:
                 )
                 completed -= failed_interfaces
 
-            self._run_coverage_phase(catalog, all_test_files, structural)
+            self._run_all_coverage_supplements(catalog, all_test_files, structural)
             self._generate_final_report(catalog, all_test_files, run_result)
             self._save_state({
                 "interfaces": catalog.to_dict(),
@@ -282,7 +292,7 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
-        self._run_coverage_phase(catalog, all_test_files, structural)
+        self._run_all_coverage_supplements(catalog, all_test_files, structural)
         self._generate_final_report(catalog, all_test_files, run_result)
         self._save_state({
             "interfaces": catalog.to_dict(),
@@ -599,7 +609,7 @@ class Orchestrator:
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp_path, self.state_file)
 
-    def _run_coverage_phase(
+    def _run_all_coverage_supplements(
         self,
         catalog: InterfaceCatalog,
         all_test_files: list[dict],
@@ -628,6 +638,14 @@ class Orchestrator:
                 )
             except Exception as e:
                 logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
+
+        # M-4: 覆盖率阶段后保存 state（补充用例可能改了 all_test_files）
+        self._save_state({
+            "interfaces": catalog.to_dict(),
+            "phase": "coverage_done",
+            "completed_interfaces": [],  # 由调用方重新设置
+            "test_files": all_test_files,
+        })
 
     def _load_structural(self) -> dict:
         """加载 tree-sitter 结构化分析数据（供 context_builder 精准上下文注入）"""
@@ -745,7 +763,7 @@ class Orchestrator:
         self._merge_test_files(all_test_files, new_files)
         auto_fix_test_dir(self.output_dir)
 
-        # 验证补充用例
+        # H-2: 移除验证失败的补充文件（避免拖累后续全量验证通过率）
         try:
             run_result = self.runner.run(
                 self.output_dir, new_files,
@@ -756,5 +774,24 @@ class Orchestrator:
             logger.info(
                 f"[Coverage] 补充用例验证: {passed}/{total} 通过"
             )
+
+            # 清理失败文件
+            failed_names = set()
+            for f in run_result.get("failures", []):
+                fname = f.get("file", f.get("filename", ""))
+                if fname:
+                    failed_names.add(fname)
+            if failed_names:
+                for fname in failed_names:
+                    fpath = os.path.join(self.output_dir, fname)
+                    if os.path.isfile(fpath):
+                        os.remove(fpath)
+                all_test_files[:] = [
+                    tf for tf in all_test_files
+                    if tf["filename"] not in failed_names
+                ]
+                logger.info(
+                    f"[Coverage] 清理 {len(failed_names)} 个失败补充文件"
+                )
         except Exception as e:
             logger.warning(f"[Coverage] 补充用例验证失败: {e}")

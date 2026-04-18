@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from constants import (
+    BUILD_SYSTEM_MACRO_OVERRIDES,
     SYS_HEADER_DIRS,
     TEST_DIR_EXCLUDE_PATTERNS,
     TEST_LIB_DIR_NAME,
@@ -195,15 +196,15 @@ class DockerManager:
             result = subprocess.run(
                 docker_cmd,
                 capture_output=True,
-                text=True,
+                text=False,
                 timeout=timeout,
             )
             duration = time.time() - start_time
 
             return RunResult(
                 exit_code=result.returncode,
-                stdout=result.stdout,
-                stderr=result.stderr,
+                stdout=result.stdout.decode("utf-8", errors="replace"),
+                stderr=result.stderr.decode("utf-8", errors="replace"),
                 command=command,
                 duration=duration,
             )
@@ -670,8 +671,8 @@ echo "OE_SOURCE_READY=$DEST"
         parts.append("_DYN_LIBS=''")
 
         # 项目源码头文件可能用 EXPORT 等构建系统宏，独立编译时需定义为空
-        if include_flags:
-            include_flags += " -DEXPORT="
+        if include_flags and BUILD_SYSTEM_MACRO_OVERRIDES:
+            include_flags += f" {BUILD_SYSTEM_MACRO_OVERRIDES}"
 
         # 安装额外依赖（仅 1 次）+ 动态推导 link flags
         if extra_packages:

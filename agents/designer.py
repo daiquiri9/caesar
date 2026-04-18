@@ -32,6 +32,7 @@ from constants import (
     sanitize_name,
     test_file_prefix,
 )
+from coverage import find_source_file
 from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
 from models import InterfaceCatalog, InterfaceInfo
@@ -98,19 +99,53 @@ class DesignerAgent(BaseAgent):
                 max_seq = max(max_seq, int(m.group(1)))
         next_seq = max_seq + 1
 
-        # 准备 prompt
+        user_message = self._build_supplement_prompt(
+            iface, coverage_gaps, coverage_summary, existing,
+            safe_name, output_dir, structural, project_path,
+        )
+
+        logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")
+        messages = [
+            {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
+            {"role": "user", "content": user_message},
+        ]
+        raw = self.llm.chat_json(messages)
+
+        if isinstance(raw, list):
+            supplement_cases = raw
+        elif isinstance(raw, dict):
+            supplement_cases = raw.get("cases", raw.get("test_cases", [raw]))
+        else:
+            logger.warning("[Designer] supplement: LLM 返回格式不可识别")
+            return []
+
+        return self._write_supplement_files(
+            supplement_cases, iface, safe_name, output_dir, next_seq,
+        )
+
+    def _build_supplement_prompt(
+        self,
+        iface: InterfaceInfo,
+        coverage_gaps: list[dict],
+        coverage_summary: dict | None,
+        existing: list[dict],
+        safe_name: str,
+        output_dir: str,
+        structural: dict | None,
+        project_path: str | None,
+    ) -> str:
+        """构建覆盖率补充 prompt（上下文组装）"""
+        iface_name = iface.name
         prompt_template = self._load_prompt("designer_supplement.md")
 
         # 读取源文件行内容（用于注释 gap 对应的代码）
         src_lines: dict[int, str] = {}
         if project_path and structural:
-            from coverage import find_source_file
-            src_template = find_source_file(iface_name, structural)
-            if src_template:
-                proj_name = os.path.basename(os.path.abspath(project_path))
-                src_rel = src_template.replace("{project_name}", proj_name)
+            proj_name = os.path.basename(os.path.abspath(project_path))
+            src_file = find_source_file(iface_name, structural, proj_name)
+            if src_file:
                 # 容器路径转宿主机路径: /workspace/attr/... → project_path/...
-                src_local = src_rel.replace(f"/workspace/{proj_name}", project_path)
+                src_local = src_file.replace(f"/workspace/{proj_name}", project_path)
                 try:
                     with open(src_local, encoding="utf-8", errors="replace") as f:
                         for lineno, line in enumerate(f, 1):
@@ -138,7 +173,6 @@ class DesignerAgent(BaseAgent):
                 else:
                     gaps_text += f"{i}. [{gap['type']}] Line {lineno}: {gap['detail']}\n"
             else:
-                # CLI option gap
                 flag = gap.get("flag", "")
                 long_ = gap.get("long", "")
                 desc = gap.get("desc", "")
@@ -152,9 +186,7 @@ class DesignerAgent(BaseAgent):
             lt = coverage_summary.get("lines_total", 0)
             bc = coverage_summary.get("branches_covered", 0)
             bt = coverage_summary.get("branches_total", 0)
-            summary_text = (
-                f"Lines: {lc}/{lt} covered. Branches: {bc}/{bt} covered."
-            )
+            summary_text = f"Lines: {lc}/{lt} covered. Branches: {bc}/{bt} covered."
 
         existing_files_text = ", ".join(
             tf["filename"] for tf in existing
@@ -175,13 +207,13 @@ class DesignerAgent(BaseAgent):
                 try:
                     with open(ref_path, encoding="utf-8") as f:
                         content = f.read()
-                    if len(content) < 8000:  # 避免过大
+                    if len(content) < 8000:
                         ref_code = content
                         break
                 except OSError:
                     pass
 
-        user_message = (
+        return (
             prompt_template
             .replace("{{IFACE_NAME}}", iface_name)
             .replace("{{SAFE_NAME}}", safe_name)
@@ -193,42 +225,27 @@ class DesignerAgent(BaseAgent):
             .replace("{{REFERENCE_CODE}}", ref_code)
         )
 
-        logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")
-        messages = [
-            {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
-            {"role": "user", "content": user_message},
-        ]
-        # chat_json 复用项目级截断修复 + markdown 漂洗，不手写脆弱解析
-        raw = self.llm.chat_json(messages)
-
-        if isinstance(raw, list):
-            supplement_cases = raw
-        elif isinstance(raw, dict):
-            # 有时 LLM 包了一层 {"cases": [...]}
-            supplement_cases = raw.get("cases", raw.get("test_cases", [raw]))
-        else:
-            logger.warning("[Designer] supplement: LLM 返回格式不可识别")
-            return []
-
-        # 写入文件（序号从 next_seq 开始）
+    def _write_supplement_files(
+        self,
+        cases: list[dict],
+        iface: InterfaceInfo,
+        safe_name: str,
+        output_dir: str,
+        start_seq: int,
+    ) -> list[dict]:
+        """将 LLM 返回的补充用例写入文件"""
         written = []
-        seq = next_seq
+        seq = start_seq
         os.makedirs(output_dir, exist_ok=True)
         self._deploy_libs(output_dir)
 
-        for case in supplement_cases:
+        for case in cases:
             category = case.get("category", "abn")
             code = case.get("code", "")
             if not code:
                 continue
 
-            # 推导文件类型
-            iface_type = iface.type or "function"
-            if iface_type == "cli":
-                ext = "sh"
-            else:
-                ext = "c"
-
+            ext = "sh" if iface.type == "cli" else "c"
             prefix = test_file_prefix(safe_name, category)
             filename = f"{prefix}.{seq:03d}.{ext}"
             filepath = os.path.join(output_dir, filename)
@@ -239,7 +256,7 @@ class DesignerAgent(BaseAgent):
             tf_info: dict = {
                 "filename": filename,
                 "type": ext,
-                "interface": iface_name,
+                "interface": iface.name,
                 "category": category,
                 "dependencies": [],
             }
