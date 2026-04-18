@@ -84,7 +84,7 @@ class RunnerAgent(BaseAgent):
             f"({report.passed}/{len(results)} 通过)"
         )
         for f in result.get("failures", []):
-            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('file','')} — {f.get('detail','')[:300]}")
+            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('filename','')} — {f.get('detail','')[:300]}")
 
         # 保存执行报告
         report_path = os.path.join(test_dir, "run_report.json")
@@ -276,7 +276,7 @@ class RunnerAgent(BaseAgent):
         formatted = []
         for f in failures:
             formatted.append({
-                "file": f.get("filename", "unknown"),
+                "filename": f.get("filename", "unknown"),
                 "phase": f.get("phase", "unknown"),
                 "exit_code": f.get("exit_code", -1),
                 "error": (f.get("stderr", "") or f.get("stdout", ""))[:1000],

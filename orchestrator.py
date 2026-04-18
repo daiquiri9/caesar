@@ -190,7 +190,7 @@ class Orchestrator:
                 # 从 state 中提取该接口的已有 feedback（全量验证失败时保存的）
                 saved_feedback = [
                     f for f in state.get("feedback", [])
-                    if f.get("file", f.get("filename", "")).startswith(
+                    if f.get("filename", "").startswith(
                         f"test_{sanitize_name(iface.name)}_"
                     )
                 ]
@@ -275,7 +275,7 @@ class Orchestrator:
                 )
                 completed -= failed_interfaces
 
-            self._run_all_coverage_supplements(catalog, all_test_files, structural)
+            self._run_all_coverage_supplements(catalog, all_test_files, structural, completed)
             self._generate_final_report(catalog, all_test_files, run_result)
             self._save_state({
                 "interfaces": catalog.to_dict(),
@@ -292,7 +292,7 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
-        self._run_all_coverage_supplements(catalog, all_test_files, structural)
+        self._run_all_coverage_supplements(catalog, all_test_files, structural, completed)
         self._generate_final_report(catalog, all_test_files, run_result)
         self._save_state({
             "interfaces": catalog.to_dict(),
@@ -325,7 +325,7 @@ class Orchestrator:
         # 按接口分组失败
         iface_failures: dict[str, list[dict]] = {}
         for f in failures:
-            filename = f.get("file", f.get("filename", ""))
+            filename = f.get("filename", "")
             stem = filename.removeprefix("test_")
             for safe, iname in name_map:
                 if stem.startswith(f"{safe}_"):
@@ -614,6 +614,7 @@ class Orchestrator:
         catalog: InterfaceCatalog,
         all_test_files: list[dict],
         structural: dict,
+        completed: set[str] | None = None,
     ) -> None:
         """覆盖率补充阶段：对所有有通过测试的接口采集覆盖率并补充用例"""
         if not self.coverage_enabled:
@@ -643,7 +644,7 @@ class Orchestrator:
         self._save_state({
             "interfaces": catalog.to_dict(),
             "phase": "coverage_done",
-            "completed_interfaces": [],  # 由调用方重新设置
+            "completed_interfaces": list(completed) if completed else [],
             "test_files": all_test_files,
         })
 
@@ -778,7 +779,7 @@ class Orchestrator:
             # 清理失败文件
             failed_names = set()
             for f in run_result.get("failures", []):
-                fname = f.get("file", f.get("filename", ""))
+                fname = f.get("filename", "")
                 if fname:
                     failed_names.add(fname)
             if failed_names:

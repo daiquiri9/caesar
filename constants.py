@@ -82,8 +82,11 @@ BUILD_FILES = {"Makefile", "Makefile.in", "CMakeLists.txt", "configure.ac", "mes
 # tree-sitter 提取时排除的非库目录（不含公开 API）
 NON_LIB_DIRS = {"tests", "test", "progs", "contrib", "examples", "kdebug", "doc", "docs"}
 
-# 源码遍历时排除的通用目录（read_project / extract_interfaces_structural 共用）
-SOURCE_EXCLUDE_DIRS = {".git", ".github", ".circleci", "build", "vendor", "po", ".deps"}
+# 源码遍历时排除的通用目录（read_project / extract_interfaces_structural / context_builder 共用）
+SOURCE_EXCLUDE_DIRS = {
+    ".git", ".github", ".circleci", "build", "vendor", "po", ".deps",
+    "test", "tests", "man", "doc", "docs",
+}
 
 # 编译时排除的目录/文件模式（docker_manager 用, 匹配路径段而非子串）
 TEST_DIR_EXCLUDE_PATTERNS = ("_test",)
@@ -141,6 +144,24 @@ PHASE_MAX_ROUNDS = "max_rounds_reached"
 # ============================================================
 # 公共工具函数
 # ============================================================
+def render_template(template: str, **kwargs: str) -> str:
+    """渲染 {{KEY}} 占位符模板，并检测残留未替换的占位符。
+
+    用于 prompt 注入，代替手工多次 .replace()。
+    残留占位符会发出 WARNING 日志（可能是拼写错误或遗漏参数）。
+
+    例:
+        render_template("Hello {{NAME}}", NAME="World") → "Hello World"
+    """
+    result = template
+    for key, value in kwargs.items():
+        result = result.replace(f"{{{{{key}}}}}", str(value))
+    leftover = re.findall(r'\{\{(\w+)\}\}', result)
+    if leftover:
+        logger.warning(f"[Prompt] 未替换的占位符: {leftover}")
+    return result
+
+
 def sanitize_name(name: str) -> str:
     """将接口名转换为合法的文件名片段
 

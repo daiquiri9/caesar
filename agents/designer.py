@@ -29,6 +29,7 @@ from constants import (
     extract_category_from_filename,
     extract_interface_from_filename,
     load_skill_guide,
+    render_template,
     sanitize_name,
     test_file_prefix,
 )
@@ -213,16 +214,16 @@ class DesignerAgent(BaseAgent):
                 except OSError:
                     pass
 
-        return (
-            prompt_template
-            .replace("{{IFACE_NAME}}", iface_name)
-            .replace("{{SAFE_NAME}}", safe_name)
-            .replace("{{CATEGORY}}", "fun|abn")
-            .replace("{{EXISTING_FILES}}", existing_files_text)
-            .replace("{{COVERAGE_SUMMARY}}", summary_text)
-            .replace("{{COVERAGE_GAPS}}", gaps_text.strip())
-            .replace("{{API_CONTEXT}}", api_context)
-            .replace("{{REFERENCE_CODE}}", ref_code)
+        return render_template(
+            prompt_template,
+            IFACE_NAME=iface_name,
+            SAFE_NAME=safe_name,
+            CATEGORY="fun|abn",
+            EXISTING_FILES=existing_files_text,
+            COVERAGE_SUMMARY=summary_text,
+            COVERAGE_GAPS=gaps_text.strip(),
+            API_CONTEXT=api_context,
+            REFERENCE_CODE=ref_code,
         )
 
     def _write_supplement_files(

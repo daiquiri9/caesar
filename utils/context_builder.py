@@ -424,9 +424,7 @@ def _grep_include_directive(header_basename: str, project_path: str) -> str:
     )
 
     for root, dirs, files in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d not in {
-            '.git', 'test', 'tests', 'man', 'doc', 'docs', 'po',
-        }]
+        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
         for fname in files:
             if not fname.endswith('.c'):
                 continue
