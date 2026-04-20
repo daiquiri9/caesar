@@ -6,7 +6,6 @@
 管理状态和日志。
 """
 
-import json
 import logging
 import os
 import re
@@ -19,13 +18,11 @@ from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
-    INTERFACE_TYPE_CLI,
     PHASE_COMPLETED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
     sanitize_name,
 )
-from coverage import collect_cli_coverage
 from knowledge import (
     extract_knowledge,
     load_knowledge,
@@ -34,12 +31,14 @@ from knowledge import (
 )
 from llm_client import LLMClient
 from models import InterfaceCatalog, InterfaceInfo
+from utils.coverage_manager import CoverageManager, _merge_test_files
 from utils.report import (
     format_report_text,
     generate_coverage_report,
     generate_run_report_from_summary,
     save_report,
 )
+from utils.state import StatePersister
 
 logger = logging.getLogger(__name__)
 
@@ -61,19 +60,8 @@ class Orchestrator:
         parent_dir = os.path.dirname(self.project_path)
         self.output_dir = os.path.join(parent_dir, f"{self.project_name}_test")
 
-        # 状态文件
-        self.state_file = os.path.join(self.output_dir, "state.json")
-
-        # --clean: 备份并清除旧状态，从头开始
-        if clean and os.path.isfile(self.state_file):
-            import shutil
-            bak = self.state_file + ".bak"
-            shutil.copy2(self.state_file, bak)
-            os.remove(self.state_file)
-            # 同时删除 .bak，避免 _load_state 自动恢复把 --clean 抵消
-            if os.path.isfile(bak):
-                os.remove(bak)
-            logger.info("--clean: 已备份 state.json → .bak 并清除，从头开始")
+        # 状态持久化
+        self.state = StatePersister(self.output_dir, clean=clean)
 
         # 初始化 LLM 客户端
         self.llm = LLMClient(config)
@@ -90,6 +78,14 @@ class Orchestrator:
         self.reviewer = ReviewerAgent(self.llm, prompts_dir)
         self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path,
                                   reuse_container=reuse_container)
+
+        # 覆盖率管理器
+        self.coverage_mgr = CoverageManager(
+            output_dir=self.output_dir,
+            designer=self.designer,
+            runner=self.runner,
+            project_path=self.project_path,
+        )
 
         # 项目级日志: 所有 pipeline 输出写到 {output_dir}/caesar_{project}.log
         self._setup_project_log()
@@ -135,8 +131,8 @@ class Orchestrator:
         os.makedirs(self.output_dir, exist_ok=True)
 
         # 尝试恢复状态
-        state = self._load_state()
-        catalog = self._restore_catalog(state)
+        state = self.state.load()
+        catalog = StatePersister.restore_catalog(state)
 
         # === 阶段 1: Analyzer（仅执行一次）===
         if catalog is None:
@@ -152,10 +148,10 @@ class Orchestrator:
                 return False
 
             logger.info(f"提取到 {len(catalog.interfaces)} 个接口")
-            self._save_state({"interfaces": catalog.to_dict(), "current_round": 0})
+            self.state.save({"interfaces": catalog.to_dict(), "current_round": 0})
 
         # 加载结构化分析数据（供 designer 精准上下文注入）
-        structural = self._load_structural()
+        structural = self.state.load_structural()
 
         # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
         completed = set(state.get("completed_interfaces", []))
@@ -208,7 +204,7 @@ class Orchestrator:
                     completed.add(iface.name)  # 标记为已处理，避免死循环
 
                 # 保存进度
-                self._save_state({
+                self.state.save({
                     "interfaces": catalog.to_dict(),
                     "current_round": 0,
                     "phase": "per_interface",
@@ -227,7 +223,7 @@ class Orchestrator:
                 run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
             except RuntimeError as e:
                 logger.error(f"Runner 执行失败: {e}")
-                self._save_state({
+                self.state.save({
                     "interfaces": catalog.to_dict(),
                     "phase": PHASE_RUNNER_ERROR,
                     "completed_interfaces": list(completed),
@@ -275,9 +271,16 @@ class Orchestrator:
                 )
                 completed -= failed_interfaces
 
-            self._run_all_coverage_supplements(catalog, all_test_files, structural, completed)
+            if self.coverage_enabled:
+                self.coverage_mgr.run_all(catalog, all_test_files, structural)
+                self.state.save({
+                    "interfaces": catalog.to_dict(),
+                    "phase": "coverage_done",
+                    "completed_interfaces": list(completed),
+                    "test_files": all_test_files,
+                })
             self._generate_final_report(catalog, all_test_files, run_result)
-            self._save_state({
+            self.state.save({
                 "interfaces": catalog.to_dict(),
                 "phase": PHASE_RUNNER_FAILED,
                 "completed_interfaces": list(completed),
@@ -292,9 +295,16 @@ class Orchestrator:
         logger.info("🎉 所有测试通过!")
         logger.info("=" * 60)
 
-        self._run_all_coverage_supplements(catalog, all_test_files, structural, completed)
+        if self.coverage_enabled:
+            self.coverage_mgr.run_all(catalog, all_test_files, structural)
+            self.state.save({
+                "interfaces": catalog.to_dict(),
+                "phase": "coverage_done",
+                "completed_interfaces": list(completed),
+                "test_files": all_test_files,
+            })
         self._generate_final_report(catalog, all_test_files, run_result)
-        self._save_state({
+        self.state.save({
             "interfaces": catalog.to_dict(),
             "phase": PHASE_COMPLETED,
             "completed_interfaces": list(completed),
@@ -402,7 +412,7 @@ class Orchestrator:
             except Exception as e:
                 logger.error(f"Designer 异常 ({iface_name}): {e}")
                 return False
-            self._merge_test_files(all_test_files, test_files)
+            _merge_test_files(all_test_files, test_files)
 
         # --- AutoFix ---
         fixed = auto_fix_test_dir(self.output_dir)
@@ -465,7 +475,7 @@ class Orchestrator:
                 logger.info(f"✅ 接口 {iface_name} 通过")
                 # 覆盖率补充（--coverage 模式）
                 if self.coverage_enabled:
-                    self._run_coverage_supplement(
+                    self.coverage_mgr.run_one(
                         iface_name, interface, all_test_files, structural
                     )
                 return True
@@ -501,21 +511,8 @@ class Orchestrator:
             catalog, self.output_dir, feedback=feedback,
             structural=structural, project_path=self.project_path,
         )
-        self._merge_test_files(all_test_files, fix_files)
+        _merge_test_files(all_test_files, fix_files)
         auto_fix_test_dir(self.output_dir)
-
-    @staticmethod
-    def _merge_test_files(all_files: list[dict], new_files: list[dict]):
-        """合并新文件到全局列表（去重，更新已有）"""
-        existing = {f["filename"]: i for i, f in enumerate(all_files)}
-        for tf in new_files:
-            name = tf["filename"]
-            if name in existing:
-                all_files[existing[name]] = tf
-            else:
-                all_files.append(tf)
-                existing[name] = len(all_files) - 1
-
 
     def _accumulate_knowledge(
         self, issues: list[dict], source: str, round_num: int
@@ -554,233 +551,3 @@ class Orchestrator:
         with open(report_text_path, "w", encoding="utf-8") as f:
             f.write(report_text)
         logger.info(f"最终报告已保存: {report_text_path}")
-
-    def _load_state(self) -> dict:
-        """加载上次运行状态（支持断点续跑）
-
-        优先加载 state.json，如果不存在则尝试从 state.json.bak 恢复。
-        """
-        target = self.state_file
-        bak = self.state_file + ".bak"
-
-        if not os.path.isfile(target) and os.path.isfile(bak):
-            logger.warning("state.json 不存在，从 .bak 自动恢复")
-            import shutil
-            shutil.copy2(bak, target)
-
-        if os.path.isfile(target):
-            try:
-                with open(target, encoding="utf-8") as f:
-                    state = json.load(f)
-                logger.info(
-                    f"恢复上次状态: 第 {state.get('current_round', 0)} 轮, "
-                    f"阶段: {state.get('phase', 'unknown')}"
-                )
-                return state
-            except Exception as e:
-                logger.warning(f"状态文件加载失败，将从头开始: {e}")
-        return {}
-
-    @staticmethod
-    def _restore_catalog(state: dict) -> InterfaceCatalog | None:
-        """从 state dict 还原 InterfaceCatalog（断点续跑兼容）"""
-        raw = state.get("interfaces")
-        if raw is None:
-            return None
-        return InterfaceCatalog.from_dict(raw)
-
-    def _save_state(self, state: dict):
-        """保存当前运行状态（原子写入 + 自动备份）
-
-        写入前自动将现有 state.json 备份为 state.json.bak，
-        防止误删或损坏时无法恢复。
-        """
-        os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
-        # 备份上一份 state（覆盖旧 .bak）
-        if os.path.isfile(self.state_file):
-            bak_path = self.state_file + ".bak"
-            try:
-                import shutil
-                shutil.copy2(self.state_file, bak_path)
-            except OSError:
-                pass  # 备份失败不影响主流程
-        # 原子写入：先写临时文件再 rename，防止中途 kill 导致损坏
-        tmp_path = self.state_file + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, self.state_file)
-
-    def _run_all_coverage_supplements(
-        self,
-        catalog: InterfaceCatalog,
-        all_test_files: list[dict],
-        structural: dict,
-        completed: set[str] | None = None,
-    ) -> None:
-        """覆盖率补充阶段：对所有有通过测试的接口采集覆盖率并补充用例"""
-        if not self.coverage_enabled:
-            return
-
-        logger.info("")
-        logger.info("=" * 40)
-        logger.info("阶段 4: 覆盖率补充")
-        logger.info("=" * 40)
-
-        for iface in catalog.interfaces:
-            safe_name = sanitize_name(iface.name)
-            has_passed_tests = any(
-                tf["filename"].startswith(f"test_{safe_name}_")
-                for tf in all_test_files
-            )
-            if not has_passed_tests:
-                continue
-            try:
-                self._run_coverage_supplement(
-                    iface.name, iface, all_test_files, structural
-                )
-            except Exception as e:
-                logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
-
-        # M-4: 覆盖率阶段后保存 state（补充用例可能改了 all_test_files）
-        self._save_state({
-            "interfaces": catalog.to_dict(),
-            "phase": "coverage_done",
-            "completed_interfaces": list(completed) if completed else [],
-            "test_files": all_test_files,
-        })
-
-    def _load_structural(self) -> dict:
-        """加载 tree-sitter 结构化分析数据（供 context_builder 精准上下文注入）"""
-        structural_path = os.path.join(self.output_dir, "structural_analysis.json")
-        if os.path.isfile(structural_path):
-            try:
-                with open(structural_path, encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception as e:
-                logger.warning(f"加载结构化分析数据失败: {e}")
-        return {}
-
-    def _run_coverage_supplement(
-        self,
-        iface_name: str,
-        interface: InterfaceInfo,
-        all_test_files: list[dict],
-        structural: dict,
-    ) -> None:
-        """覆盖率分析 + 用例补充（--coverage 模式专用）。
-
-        API 接口：用 llvm-cov 收集函数/分支覆盖率
-        CLI 接口：计算选项覆盖率
-        有 gaps 时调用 Designer.supplement 生成补充用例并执行验证。
-        """
-        safe_name = sanitize_name(iface_name)
-        iface_test_files = [
-            tf for tf in all_test_files
-            if tf["filename"].startswith(f"test_{safe_name}_")
-        ]
-        is_cli = interface.type == INTERFACE_TYPE_CLI
-
-        coverage_gaps: list[dict] = []
-        coverage_summary: dict = {}
-
-        if is_cli:
-            # CLI：选项覆盖率（静态分析 .sh 文件内容）
-            cov_result = collect_cli_coverage(
-                interface, iface_test_files, self.output_dir
-            )
-            coverage_gaps = cov_result["coverage_gaps"]
-            coverage_summary = cov_result["coverage_summary"]
-
-            if coverage_gaps:
-                logger.info(
-                    f"[Coverage] CLI {iface_name}: "
-                    f"{len(coverage_gaps)} 个未覆盖选项: "
-                    f"{[g.get('flag') or g.get('long') for g in coverage_gaps]}"
-                )
-        else:
-            # API：llvm-cov 分支覆盖率
-            c_files = [tf for tf in iface_test_files if tf.get("type") == "c"]
-            if not c_files:
-                return
-            try:
-                cov_result = self.runner.run_with_coverage(
-                    self.output_dir, c_files,
-                    iface=interface, structural=structural,
-                    project_path=self.project_path,
-                )
-                coverage_gaps = cov_result.get("coverage_gaps", [])
-                coverage_summary = cov_result.get("coverage_summary", {})
-
-                if cov_result.get("no_data"):
-                    logger.warning(
-                        f"[Coverage] API {iface_name}: "
-                        "覆盖率数据不可用（lcov 未生成），跳过补充"
-                    )
-                    return
-
-                if coverage_gaps:
-                    logger.info(
-                        f"[Coverage] API {iface_name}: "
-                        f"{len(coverage_gaps)} 个未覆盖分支/行"
-                    )
-            except Exception as e:
-                logger.warning(f"[Coverage] 覆盖率收集失败 ({iface_name}): {e}")
-                return
-
-        if not coverage_gaps:
-            logger.info(f"[Coverage] {iface_name}: 覆盖率已满足，无需补充")
-            return
-
-        # 补充用例
-        try:
-            new_files = self.designer.supplement(
-                iface=interface,
-                output_dir=self.output_dir,
-                coverage_gaps=coverage_gaps,
-                coverage_summary=coverage_summary or None,
-                existing_test_files=iface_test_files,
-                structural=structural,
-                project_path=self.project_path,
-            )
-        except Exception as e:
-            logger.warning(f"[Coverage] 补充用例生成失败 ({iface_name}): {e}")
-            return
-
-        if not new_files:
-            return
-
-        self._merge_test_files(all_test_files, new_files)
-        auto_fix_test_dir(self.output_dir)
-
-        # H-2: 移除验证失败的补充文件（避免拖累后续全量验证通过率）
-        try:
-            run_result = self.runner.run(
-                self.output_dir, new_files,
-                project_path=self.project_path,
-            )
-            passed = run_result.get("passed", 0)
-            total = run_result.get("total", 0)
-            logger.info(
-                f"[Coverage] 补充用例验证: {passed}/{total} 通过"
-            )
-
-            # 清理失败文件
-            failed_names = set()
-            for f in run_result.get("failures", []):
-                fname = f.get("filename", "")
-                if fname:
-                    failed_names.add(fname)
-            if failed_names:
-                for fname in failed_names:
-                    fpath = os.path.join(self.output_dir, fname)
-                    if os.path.isfile(fpath):
-                        os.remove(fpath)
-                all_test_files[:] = [
-                    tf for tf in all_test_files
-                    if tf["filename"] not in failed_names
-                ]
-                logger.info(
-                    f"[Coverage] 清理 {len(failed_names)} 个失败补充文件"
-                )
-        except Exception as e:
-            logger.warning(f"[Coverage] 补充用例验证失败: {e}")
