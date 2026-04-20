@@ -212,14 +212,16 @@ class ClaudeAgentSDKClient:
             stderr_lines: list[str] = []
 
             def _on_stderr(line: str) -> None:
-                stderr_lines.append(line)
-                logger.debug(f"[ClaudeSDK stderr] {line.rstrip()}")
+                stripped = line.rstrip()
+                stderr_lines.append(stripped)
+                logger.warning(f"[ClaudeSDK stderr] {stripped}")
 
             options = ClaudeAgentOptions(
                 system_prompt=system_prompt if system_prompt else None,
                 max_turns=1,
                 allowed_tools=[],  # 纯对话，不使用任何工具
                 stderr=_on_stderr,
+                extra_args={"debug-to-stderr": None},  # 启用 CLI debug 输出
             )
             if self.model:
                 options.model = self.model
@@ -234,9 +236,9 @@ class ClaudeAgentSDKClient:
             except Exception as e:
                 # 附加 stderr 信息到异常
                 if stderr_lines:
-                    stderr_text = "\n".join(stderr_lines[-10:])
+                    stderr_text = "\n".join(stderr_lines[-20:])
                     raise RuntimeError(
-                        f"{e}\n--- Claude CLI stderr ---\n{stderr_text}"
+                        f"{e}\n--- Claude CLI stderr ({len(stderr_lines)} lines) ---\n{stderr_text}"
                     ) from e
                 raise
             return "\n".join(parts)
