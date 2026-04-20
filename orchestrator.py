@@ -25,7 +25,7 @@ from constants import (
     PHASE_RUNNER_FAILED,
     sanitize_name,
 )
-from coverage import compute_cli_option_coverage
+from coverage import collect_cli_coverage
 from knowledge import (
     extract_knowledge,
     load_knowledge,
@@ -37,7 +37,7 @@ from models import InterfaceCatalog, InterfaceInfo
 from utils.report import (
     format_report_text,
     generate_coverage_report,
-    generate_run_report,
+    generate_run_report_from_summary,
     save_report,
 )
 
@@ -539,7 +539,8 @@ class Orchestrator:
         test_filenames = [f["filename"] for f in test_files]
 
         coverage = generate_coverage_report(catalog.to_dict(), test_filenames)
-        run_report = generate_run_report(run_result.get("results", [])) if run_result else None
+        # run_result 已包含 total/passed/failed/failures，直接作为 run_report 使用
+        run_report = generate_run_report_from_summary(run_result) if run_result else None
 
         report_text = format_report_text(coverage, run_report)
         logger.info(f"\n{report_text}")
@@ -684,24 +685,11 @@ class Orchestrator:
 
         if is_cli:
             # CLI：选项覆盖率（静态分析 .sh 文件内容）
-            sh_files = [
-                tf for tf in iface_test_files if tf.get("type") == "sh"
-            ]
-            sh_contents = []
-            for tf in sh_files:
-                path = os.path.join(self.output_dir, tf["filename"])
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        sh_contents.append(f.read())
-                except OSError:
-                    pass
-            coverage_gaps = compute_cli_option_coverage(interface, sh_contents)
-
-            total_opts = len(interface.options or [])
-            coverage_summary = {
-                "total_options": total_opts,
-                "covered_options": total_opts - len(coverage_gaps),
-            }
+            cov_result = collect_cli_coverage(
+                interface, iface_test_files, self.output_dir
+            )
+            coverage_gaps = cov_result["coverage_gaps"]
+            coverage_summary = cov_result["coverage_summary"]
 
             if coverage_gaps:
                 logger.info(

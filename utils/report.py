@@ -142,6 +142,29 @@ def generate_run_report(results: list[dict]) -> dict:
     return report
 
 
+def generate_run_report_from_summary(run_result: dict) -> dict:
+    """从 Runner 的返回 dict 生成执行报告
+
+    Args:
+        run_result: Runner.run() 返回值（含 total/passed/failed/failures）
+
+    Returns:
+        执行报告 dict（与 generate_run_report 同格式）
+    """
+    total = run_result.get("total", 0)
+    passed = run_result.get("passed", 0)
+    failed = run_result.get("failed", 0)
+
+    return {
+        "timestamp": datetime.now().isoformat(),
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "pass_rate": f"{passed / total * 100:.1f}%" if total > 0 else "N/A",
+        "failures": run_result.get("failures", []),
+    }
+
+
 def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
     """将报告格式化为可读文本
 

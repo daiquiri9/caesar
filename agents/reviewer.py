@@ -30,6 +30,45 @@ from models import InterfaceInfo, ReviewIssue, ReviewReport, schema_example
 
 logger = logging.getLogger(__name__)
 
+# LLM 审查返回的 issue.type 白名单（只有这些类型会被接受并触发修复）
+# 不在此集合中的 type（如 "suggestion"、"improvement"、"style"）会被过滤
+_LLM_ISSUE_TYPE_WHITELIST = frozenset({
+    # 逻辑错误
+    "logic_error",
+    "assertion_logic",
+    # 安全/崩溃
+    "safety_issue",
+    "null_crash",
+    # 资源泄漏
+    "resource_leak",
+    # 结构重复
+    "duplicate_test",
+    # 框架误用
+    "framework_misuse",
+    # 目标 API 缺失
+    "target_api_missing",
+    # 覆盖性
+    "coverage_gap",
+    "missing_pair",
+    "design_code_mismatch",
+    # 语法
+    "syntax_error",
+    "compile_error",
+    "missing_main",
+    # 断言
+    "no_assertion",
+    # 反模式（不可自动修复）
+    "structure_violation",
+    # 知识库匹配
+    "knowledge_null_crash",
+    "knowledge_framework_misuse",
+    "knowledge_assertion_logic",
+    "knowledge_compile_error",
+    # shellcheck
+    "shellcheck",
+    "missing_shared_lib",
+})
+
 
 class ReviewerAgent(BaseAgent):
     """测试用例审查 Agent"""
@@ -565,6 +604,18 @@ class ReviewerAgent(BaseAgent):
                     i for i in issues
                     if i.get("file") or i.get("detail")
                 ]
+                # A-2: type 白名单 — 只接受可映射到确定性缺陷的 issue 类型
+                # 防止 LLM 返回 "suggestion"/"improvement" 等推测性意见触发修复循环
+                before_filter = len(issues)
+                issues = [
+                    i for i in issues
+                    if i.get("type", "") in _LLM_ISSUE_TYPE_WHITELIST
+                ]
+                skipped = before_filter - len(issues)
+                if skipped:
+                    logger.info(
+                        f"[Reviewer] 过滤 {skipped} 个非白名单 type 的 LLM issue"
+                    )
                 # 补全 file 字段 + 打印摘要（单次遍历）
                 for i in issues:
                     if not i.get("file") and len(filenames) == 1:

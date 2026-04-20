@@ -72,24 +72,28 @@ class RunnerAgent(BaseAgent):
 
         report = RunReport(status=status, results=results)
 
-        # 构建返回 dict（附加 formatted failures 供 Designer 使用）
-        result = report.to_dict()
-        result["total"] = len(results)
-        result["passed"] = report.passed
-        result["failed"] = report.failed
-        result["failures"] = self._format_failures(raw_failures)
+        # 返回结构化 dict：消费者（Orchestrator）只需 status/total/passed/failed/failures
+        result = {
+            "status": status,
+            "total": len(results),
+            "passed": report.passed,
+            "failed": report.failed,
+            "failures": self._format_failures(raw_failures),
+        }
 
         logger.info(
             f"[Runner] 执行完成: {status.upper()} "
             f"({report.passed}/{len(results)} 通过)"
         )
-        for f in result.get("failures", []):
+        for f in result["failures"]:
             logger.info(f"  ✗ [{f.get('phase','')}] {f.get('filename','')} — {f.get('detail','')[:300]}")
 
-        # 保存执行报告
+        # 保存执行报告（含完整 results 用于诊断）
+        full_report = report.to_dict()
+        full_report.update(result)
         report_path = os.path.join(test_dir, "run_report.json")
-        with open(report_path, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=2)
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump(full_report, fh, ensure_ascii=False, indent=2)
 
         return result
 
@@ -183,11 +187,13 @@ class RunnerAgent(BaseAgent):
         raw_failures = [r for r in raw_results if not r.get("success", False)]
         status = "pass" if not raw_failures else "fail"
         report = RunReport(status=status, results=results)
-        run_result = report.to_dict()
-        run_result["total"] = len(results)
-        run_result["passed"] = report.passed
-        run_result["failed"] = report.failed
-        run_result["failures"] = self._format_failures(raw_failures)
+        run_result = {
+            "status": status,
+            "total": len(results),
+            "passed": report.passed,
+            "failed": report.failed,
+            "failures": self._format_failures(raw_failures),
+        }
 
         return {
             "run_result": run_result,

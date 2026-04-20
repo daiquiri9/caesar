@@ -176,3 +176,48 @@ def compute_cli_option_coverage(
             })
 
     return uncovered
+
+
+def collect_cli_coverage(
+    iface: InterfaceInfo,
+    test_files: list[dict],
+    test_dir: str,
+) -> dict:
+    """CLI 覆盖率收集入口（与 Runner.run_with_coverage 对称）。
+
+    读取 .sh 测试文件内容，计算选项覆盖率。
+
+    Args:
+        iface: CLI 接口信息
+        test_files: 该接口的测试文件列表
+        test_dir: 测试文件目录
+
+    Returns:
+        {
+            "coverage_gaps": [...],     # 未覆盖选项列表
+            "coverage_summary": {...},  # 覆盖率汇总
+        }
+    """
+    import os
+
+    sh_contents: list[str] = []
+    for tf in test_files:
+        if tf.get("type") != "sh":
+            continue
+        path = os.path.join(test_dir, tf["filename"])
+        try:
+            with open(path, encoding="utf-8") as f:
+                sh_contents.append(f.read())
+        except OSError:
+            pass
+
+    coverage_gaps = compute_cli_option_coverage(iface, sh_contents)
+    total_opts = len(iface.options or [])
+
+    return {
+        "coverage_gaps": coverage_gaps,
+        "coverage_summary": {
+            "total_options": total_opts,
+            "covered_options": total_opts - len(coverage_gaps),
+        },
+    }
