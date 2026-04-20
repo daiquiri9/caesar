@@ -207,20 +207,37 @@ class ClaudeAgentSDKClient:
         )
 
         async def _run() -> str:
+            # 捕获 stderr 用于调试
+            stderr_lines: list[str] = []
+
+            def _on_stderr(line: str) -> None:
+                stderr_lines.append(line)
+                logger.debug(f"[ClaudeSDK stderr] {line.rstrip()}")
+
             options = ClaudeAgentOptions(
                 system_prompt=system_prompt if system_prompt else None,
                 max_turns=1,
                 allowed_tools=[],  # 纯对话，不使用任何工具
+                stderr=_on_stderr,
             )
             if self.model:
                 options.model = self.model
 
             parts: list[str] = []
-            async for message in query(prompt=user_prompt, options=options):
-                if isinstance(message, AssistantMessage):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            parts.append(block.text)
+            try:
+                async for message in query(prompt=user_prompt, options=options):
+                    if isinstance(message, AssistantMessage):
+                        for block in message.content:
+                            if isinstance(block, TextBlock):
+                                parts.append(block.text)
+            except Exception as e:
+                # 附加 stderr 信息到异常
+                if stderr_lines:
+                    stderr_text = "\n".join(stderr_lines[-10:])
+                    raise RuntimeError(
+                        f"{e}\n--- Claude CLI stderr ---\n{stderr_text}"
+                    ) from e
+                raise
             return "\n".join(parts)
 
         return anyio.run(_run)
@@ -255,11 +272,21 @@ class ClaudeAgentSDKClient:
 
             except Exception as e:
                 last_error = e
-                logger.warning(
-                    f"[ClaudeSDK] 失败 ({attempt}/{self.MAX_RETRIES}): {e}"
-                )
+                err_str = str(e)
+                is_rate_limit = "exit code 1" in err_str
+                if is_rate_limit:
+                    wait = 60 * attempt  # 速率限制：60s / 120s / 180s
+                    logger.warning(
+                        f"[ClaudeSDK] 疑似速率限制 ({attempt}/{self.MAX_RETRIES}), "
+                        f"等待 {wait}s: {e}"
+                    )
+                else:
+                    wait = 10 * attempt
+                    logger.warning(
+                        f"[ClaudeSDK] 失败 ({attempt}/{self.MAX_RETRIES}): {e}"
+                    )
                 if attempt < self.MAX_RETRIES:
-                    time.sleep(5 * attempt)
+                    time.sleep(wait)
 
         raise RuntimeError(
             f"claude-agent-sdk 在 {self.MAX_RETRIES} 次重试后仍然失败: {last_error}"
