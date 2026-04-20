@@ -49,7 +49,8 @@ class Orchestrator:
     def __init__(self, project_path: str, config: dict,
                  reuse_container: bool = False,
                  coverage_enabled: bool = False,
-                 clean: bool = False):
+                 clean: bool = False,
+                 llm_backend: str = "api"):
         self.project_path = os.path.abspath(project_path)
         self.project_name = os.path.basename(self.project_path)
         self.config = config
@@ -64,7 +65,17 @@ class Orchestrator:
         self.state = StatePersister(self.output_dir, clean=clean)
 
         # 初始化 LLM 客户端
-        self.llm = LLMClient(config)
+        if llm_backend == "claude-cli":
+            from llm_claude import ClaudeCLIClient
+            self.llm = ClaudeCLIClient()
+            logger.info("LLM 后端: claude-cli (subprocess)")
+        elif llm_backend == "claude-sdk":
+            from llm_claude import ClaudeAgentSDKClient
+            self.llm = ClaudeAgentSDKClient()
+            logger.info("LLM 后端: claude-agent-sdk (native)")
+        else:
+            self.llm = LLMClient(config)
+            logger.info("LLM 后端: API (config.yaml)")
 
         # 初始化 Agents
         # prompts 目录在 ctest 工具自身目录下

@@ -94,6 +94,20 @@ def main():
         action="store_true",
         help="清除上次运行状态，从头开始（自动备份旧 state.json）",
     )
+
+    # Claude Code 后端（与默认 API 模式互斥）
+    claude_group = parser.add_mutually_exclusive_group()
+    claude_group.add_argument(
+        "--claude-cli",
+        action="store_true",
+        help="使用 claude -p 命令行作为 LLM 后端（需安装 Claude Code CLI）",
+    )
+    claude_group.add_argument(
+        "--claude-sdk",
+        action="store_true",
+        help="使用 claude-agent-sdk 作为 LLM 后端（需 pip install claude-agent-sdk）",
+    )
+
     args = parser.parse_args()
 
     # 验证项目路径
@@ -130,11 +144,20 @@ def main():
     logger.info(f"配置文件: {args.config}")
     logger.info(f"崩溃日志: {crash_log}")
 
+    # 确定 LLM 后端
+    if args.claude_cli:
+        llm_backend = "claude-cli"
+    elif args.claude_sdk:
+        llm_backend = "claude-sdk"
+    else:
+        llm_backend = "api"
+
     # 启动编排器
     orchestrator = Orchestrator(project_path, config,
                                 reuse_container=args.reuse_container,
                                 coverage_enabled=args.coverage,
-                                clean=args.clean)
+                                clean=args.clean,
+                                llm_backend=llm_backend)
     try:
         success = orchestrator.run()
     except Exception:
