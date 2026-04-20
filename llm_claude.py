@@ -223,7 +223,7 @@ class ClaudeAgentSDKClient:
                             parts.append(block.text)
             return "\n".join(parts)
 
-        return anyio.from_thread.run(_run)
+        return anyio.run(_run)
 
     def chat(
         self,
