@@ -162,7 +162,7 @@ class CoverageManager:
         if not new_files:
             return
 
-        _merge_test_files(all_test_files, new_files)
+        merge_test_files(all_test_files, new_files)
         auto_fix_test_dir(self.output_dir)
 
         # H-2: 移除验证失败的补充文件
@@ -206,7 +206,7 @@ class CoverageManager:
             logger.warning(f"[Coverage] 补充用例验证失败: {e}")
 
 
-def _merge_test_files(all_files: list[dict], new_files: list[dict]):
+def merge_test_files(all_files: list[dict], new_files: list[dict]):
     """合并新文件到全局列表（去重，更新已有）"""
     existing = {f["filename"]: i for i, f in enumerate(all_files)}
     for tf in new_files:

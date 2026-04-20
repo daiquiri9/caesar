@@ -31,7 +31,7 @@ from knowledge import (
 )
 from llm_client import LLMClient
 from models import InterfaceCatalog, InterfaceInfo
-from utils.coverage_manager import CoverageManager, _merge_test_files
+from utils.coverage_manager import CoverageManager, merge_test_files
 from utils.report import (
     format_report_text,
     generate_coverage_report,
@@ -412,7 +412,7 @@ class Orchestrator:
             except Exception as e:
                 logger.error(f"Designer 异常 ({iface_name}): {e}")
                 return False
-            _merge_test_files(all_test_files, test_files)
+            merge_test_files(all_test_files, test_files)
 
         # --- AutoFix ---
         fixed = auto_fix_test_dir(self.output_dir)
@@ -511,7 +511,7 @@ class Orchestrator:
             catalog, self.output_dir, feedback=feedback,
             structural=structural, project_path=self.project_path,
         )
-        _merge_test_files(all_test_files, fix_files)
+        merge_test_files(all_test_files, fix_files)
         auto_fix_test_dir(self.output_dir)
 
     def _accumulate_knowledge(
