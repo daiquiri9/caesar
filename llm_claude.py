@@ -198,7 +198,8 @@ class ClaudeAgentSDKClient:
 
     def _query_sync(self, system_prompt: str, user_prompt: str) -> str:
         """同步调用 claude-agent-sdk 的 async query()"""
-        import anyio
+        import asyncio
+
         from claude_agent_sdk import (
             AssistantMessage,
             ClaudeAgentOptions,
@@ -240,7 +241,7 @@ class ClaudeAgentSDKClient:
                 raise
             return "\n".join(parts)
 
-        return anyio.run(_run)
+        return asyncio.run(_run())
 
     def chat(
         self,
