@@ -117,7 +117,8 @@ class Orchestrator:
         logger.info(f"项目日志: {log_path}")
 
     # 每接口最大修复轮次
-    MAX_FIX_PER_INTERFACE = 3
+    # 单个接口的最大 LLM 修复轮数 (5轮保证必然触发Pigeonhole重复错误以启动自动删除)
+    MAX_FIX_PER_INTERFACE = 5
     # 全量验证失败后最多回环修复次数
     MAX_FINAL_RETRIES = 2
 
