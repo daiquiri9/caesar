@@ -6,5 +6,5 @@ Given a text test case (markdown design document), translate it into working, ex
 
 ## Shared Framework & Common Rules
 
-{{SHARED_RULES}}
+{{CODE_COMMON}}
 

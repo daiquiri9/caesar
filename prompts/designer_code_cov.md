@@ -22,7 +22,7 @@ Below is the EXISTING test code that compiles and passes. Use the EXACT SAME hea
 
 ## Shared Framework & Common Rules
 
-{{SHARED_RULES}}
+{{CODE_COMMON}}
 
 ## CRITICAL: Shell test framework include (MANDATORY)
 
