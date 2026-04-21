@@ -208,20 +208,18 @@ class ClaudeAgentSDKClient:
         )
 
         async def _run() -> str:
-            # 捕获 stderr 用于调试
+            # 捕获 stderr 用于调试（仅在出错时显示）
             stderr_lines: list[str] = []
 
             def _on_stderr(line: str) -> None:
                 stripped = line.rstrip()
                 stderr_lines.append(stripped)
-                logger.warning(f"[ClaudeSDK stderr] {stripped}")
 
             options = ClaudeAgentOptions(
                 system_prompt=system_prompt if system_prompt else None,
                 max_turns=1,
                 allowed_tools=[],  # 纯对话，不使用任何工具
                 stderr=_on_stderr,
-                extra_args={"debug-to-stderr": None},  # 启用 CLI debug 输出
             )
             if self.model:
                 options.model = self.model
