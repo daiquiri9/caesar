@@ -48,21 +48,28 @@ class DesignerAgent(BaseAgent):
     def __init__(self, llm: LLMClient, prompts_dir: str, concurrency: int = DEFAULT_CONCURRENCY):
         super().__init__(llm, prompts_dir)
         self.concurrency = max(1, concurrency)
-        # 两阶段各自的 system prompt
-        self._text_prompt = self._load_prompt("designer_text.md")
+        # 文本和代码的公共基座
+        text_common = self._load_prompt("designer_text_common.md")
 
         from rules import generate_forbidden_patterns
-        shared_rules = self._load_prompt("shared_rules.md").replace(
+        code_common = self._load_prompt("designer_code_common.md").replace(
             "{{FIX_RULES}}", generate_forbidden_patterns()
         )
-        self._shared_rules = shared_rules
+        self._shared_rules = code_common
 
-        raw_code_prompt = self._load_prompt("designer_code.md")
-        self._code_prompt = raw_code_prompt.replace("{{SHARED_RULES}}", shared_rules)
+        # 初始设计两阶段
+        raw_text_prompt = self._load_prompt("designer_text_raw.md")
+        self._text_prompt = raw_text_prompt.replace("{{TEXT_COMMON}}", text_common)
 
-        self._sup_text_prompt = self._load_prompt("designer_supplement_text.md")
-        raw_sup_code = self._load_prompt("designer_supplement_code.md")
-        self._sup_code_prompt = raw_sup_code.replace("{{SHARED_RULES}}", shared_rules)
+        raw_code_prompt = self._load_prompt("designer_code_raw.md")
+        self._code_prompt = raw_code_prompt.replace("{{CODE_COMMON}}", code_common)
+
+        # 覆盖率补充设计两阶段
+        raw_sup_text = self._load_prompt("designer_text_cov.md")
+        self._sup_text_prompt = raw_sup_text.replace("{{TEXT_COMMON}}", text_common)
+
+        raw_sup_code = self._load_prompt("designer_code_cov.md")
+        self._sup_code_prompt = raw_sup_code.replace("{{CODE_COMMON}}", code_common)
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
@@ -560,6 +567,10 @@ class DesignerAgent(BaseAgent):
             lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
             user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
 
+        header_hint = ""
+        if interface.type == "function" and getattr(interface, "file", ""):
+            header_hint = f"\n8. 本接口实际声明于源文件的 `{interface.file}` 中，请务必 #include 对应的系统或项目头文件。"
+
         user_message += f"""
 
 1. CLI 相关测试优先使用 shell 脚本 (.sh)
@@ -568,7 +579,7 @@ class DesignerAgent(BaseAgent):
 4. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_succ、assert_fail、test_end 函数
 5. 用例编号: test_{safe_name}_{category}.001
 6. 必须覆盖上面测试设计方案中列出的所有测试点
-7. 每个测试点对应设计方案中的一个步骤
+7. 每个测试点对应设计方案中的一个步骤{header_hint}
 """
         # CLI 接口：强制 .sh + CLI 测试规范
         is_cli = interface.type == INTERFACE_TYPE_CLI
