@@ -6,6 +6,7 @@
 管理状态和日志。
 """
 
+import contextlib
 import logging
 import os
 import re
@@ -504,8 +505,11 @@ class Orchestrator:
         all_test_files: list[dict],
         skip_llm_review: bool = False,
     ) -> bool:
-        """Review → Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复）"""
+        """Review → Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复），包含连续不收敛文件自动删除"""
         is_first_gen = not skip_llm_review
+        stale_reviewer: dict[str, set[str]] = {}
+        stale_runner: dict[str, set[str]] = {}
+
         for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
             # Review
             review = self.reviewer.review_interface(
@@ -516,16 +520,43 @@ class Orchestrator:
                 issues = review.get("issues", [])
                 logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
                 self._log_issues(issues)
-                self._accumulate_knowledge(issues, "reviewer", fix_round)
-                if fix_round < self.MAX_FIX_PER_INTERFACE:
-                    self._fix_and_merge(
-                        catalog, structural, issues, all_test_files,
-                    )
-                    is_first_gen = False
-                    continue
+
+                # 检查审查死循环（连续两轮同一文件报同一类错误）
+                to_delete = set()
+                curr_tracker = {}
+                for iss in issues:
+                    fname = iss.get("file")
+                    t = iss.get("type", "unknown")
+                    if not fname:
+                        continue
+                    if t in stale_reviewer.get(fname, set()):
+                        to_delete.add(fname)
+                    else:
+                        curr_tracker.setdefault(fname, set()).add(t)
+                stale_reviewer = curr_tracker
+
+                if to_delete:
+                    logger.warning(f"审查反馈连续未修复，自动丢弃文件: {to_delete}")
+                    all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
+                    for fname in to_delete:
+                        path = os.path.join(self.output_dir, fname)
+                        if os.path.exists(path):
+                            with contextlib.suppress(OSError):
+                                os.remove(path)
+                    issues = [iss for iss in issues if iss.get("file") not in to_delete]
+
+                if issues:
+                    self._accumulate_knowledge(issues, "reviewer", fix_round)
+                    if fix_round < self.MAX_FIX_PER_INTERFACE:
+                        self._fix_and_merge(catalog, structural, issues, all_test_files)
+                        is_first_gen = False
+                        continue
+                    else:
+                        self._log_fix_exhausted(iface_name, "审查", issues)
+                        return False
                 else:
-                    self._log_fix_exhausted(iface_name, "审查", issues)
-                    return False
+                    # 所有报错文件已被删，当做审查通过继续
+                    pass
 
             # Review PASS → Run
             iface_test_files = [
@@ -558,16 +589,42 @@ class Orchestrator:
                 f"(修复轮 {fix_round + 1})"
             )
             self._log_issues(failures)
-            self._accumulate_knowledge(failures, "runner", fix_round)
 
-            if fix_round < self.MAX_FIX_PER_INTERFACE:
-                self._fix_and_merge(
-                    catalog, structural, failures, all_test_files,
-                )
-                is_first_gen = False
+            # 检查运行死循环
+            to_delete = set()
+            curr_tracker = {}
+            for fail in failures:
+                fname = fail.get("file")
+                t = fail.get("type", "unknown")
+                if not fname:
+                    continue
+                if t in stale_runner.get(fname, set()):
+                    to_delete.add(fname)
+                else:
+                    curr_tracker.setdefault(fname, set()).add(t)
+            stale_runner = curr_tracker
+
+            if to_delete:
+                logger.warning(f"运行失败连续未修复，自动丢弃文件: {to_delete}")
+                all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
+                for fname in to_delete:
+                    path = os.path.join(self.output_dir, fname)
+                    if os.path.exists(path):
+                        with contextlib.suppress(OSError):
+                            os.remove(path)
+                failures = [fail for fail in failures if fail.get("file") not in to_delete]
+
+            if failures:
+                self._accumulate_knowledge(failures, "runner", fix_round)
+                if fix_round < self.MAX_FIX_PER_INTERFACE:
+                    self._fix_and_merge(catalog, structural, failures, all_test_files)
+                    is_first_gen = False
+                else:
+                    self._log_fix_exhausted(iface_name, "运行", failures)
+                    return False
             else:
-                self._log_fix_exhausted(iface_name, "运行", failures)
-                return False
+                # 如果失败的文件都被删了，剩下的文件其实是成功的，进入下一轮复查确认 PASS
+                continue
 
         return False
 

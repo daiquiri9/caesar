@@ -50,12 +50,19 @@ class DesignerAgent(BaseAgent):
         self.concurrency = max(1, concurrency)
         # 两阶段各自的 system prompt
         self._text_prompt = self._load_prompt("designer_text.md")
-        raw_code_prompt = self._load_prompt("designer_code.md")
-        # 从 rules.py 生成禁止模式段落（单源）
+
         from rules import generate_forbidden_patterns
-        self._code_prompt = raw_code_prompt.replace(
+        shared_rules = self._load_prompt("shared_rules.md").replace(
             "{{FIX_RULES}}", generate_forbidden_patterns()
         )
+        self._shared_rules = shared_rules
+
+        raw_code_prompt = self._load_prompt("designer_code.md")
+        self._code_prompt = raw_code_prompt.replace("{{SHARED_RULES}}", shared_rules)
+
+        self._sup_text_prompt = self._load_prompt("designer_supplement_text.md")
+        raw_sup_code = self._load_prompt("designer_supplement_code.md")
+        self._sup_code_prompt = raw_sup_code.replace("{{SHARED_RULES}}", shared_rules)
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
@@ -71,18 +78,7 @@ class DesignerAgent(BaseAgent):
         structural: dict | None = None,
         project_path: str | None = None,
     ) -> list[dict]:
-        """根据覆盖率 gaps 补充测试用例。
-
-        Args:
-            iface: 接口信息（name, type, options 等）
-            output_dir: 测试输出目录
-            coverage_gaps: 未覆盖分支列表（parse_lcov/compute_cli_option_coverage 返回）
-            coverage_summary: 覆盖率汇总数字
-            existing_test_files: 已有测试文件列表（用于确定下一个序号）
-
-        Returns:
-            新写入的测试文件信息列表
-        """
+        """根据覆盖率 gaps 补充测试用例（两阶段: 文本 -> 代码）。"""
         if not coverage_gaps:
             return []
 
@@ -100,52 +96,60 @@ class DesignerAgent(BaseAgent):
                 max_seq = max(max_seq, int(m.group(1)))
         next_seq = max_seq + 1
 
-        user_message = self._build_supplement_prompt(
+        logger.info(f"[Designer] 覆盖率补充两阶段生成: {iface_name} ({len(coverage_gaps)} 个 gaps)")
+
+        # ── 阶段 1: 文本设计 ──
+        text_content = self._supplement_text(
             iface, coverage_gaps, coverage_summary, existing,
-            safe_name, output_dir, structural, project_path,
+            safe_name, structural, project_path
         )
+        if not text_content:
+            logger.warning(f"[Designer] 补充用例文本生成失败: {iface_name}")
+            return []
 
-        logger.info(f"[Designer] 覆盖率补充: {iface_name} ({len(coverage_gaps)} 个 gaps)")
-        messages = [
-            {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
-            {"role": "user", "content": user_message},
-        ]
-        raw = self.llm.chat_json(messages)
+        # ── 阶段 2: 代码实现 ──
+        code_result = self._supplement_code(
+            iface, safe_name, output_dir, existing, structural, project_path, text_content
+        )
+        if not code_result:
+            logger.warning(f"[Designer] 补充用例代码生成失败: {iface_name}")
+            return []
 
-        if isinstance(raw, list):
-            supplement_cases = raw
-        elif isinstance(raw, dict):
-            supplement_cases = raw.get("cases", raw.get("test_cases", [raw]))
+        if isinstance(code_result, list):
+            supplement_cases = code_result
+        elif isinstance(code_result, dict):
+            supplement_cases = code_result.get("cases", code_result.get("test_cases", [code_result]))
         else:
             logger.warning("[Designer] supplement: LLM 返回格式不可识别")
             return []
+
+        for tc in supplement_cases:
+            if not tc.get("text_content"):
+                tc["text_content"] = text_content
 
         return self._write_supplement_files(
             supplement_cases, iface, safe_name, output_dir, next_seq,
         )
 
-    def _build_supplement_prompt(
+    def _supplement_text(
         self,
         iface: InterfaceInfo,
         coverage_gaps: list[dict],
         coverage_summary: dict | None,
         existing: list[dict],
         safe_name: str,
-        output_dir: str,
         structural: dict | None,
         project_path: str | None,
     ) -> str:
-        """构建覆盖率补充 prompt（上下文组装）"""
+        """生成补充用例的文本设计"""
         iface_name = iface.name
-        prompt_template = self._load_prompt("designer_supplement.md")
 
-        # 读取源文件行内容（用于注释 gap 对应的代码）
+        # 构建各类上下文 (同之前)
         src_lines: dict[int, str] = {}
         if project_path and structural:
             proj_name = os.path.basename(os.path.abspath(project_path))
             src_file = find_source_file(iface_name, structural, proj_name)
             if src_file:
-                # 容器路径转宿主机路径: /workspace/attr/... → project_path/...
                 src_local = src_file.replace(f"/workspace/{proj_name}", project_path)
                 try:
                     with open(src_local, encoding="utf-8", errors="replace") as f:
@@ -154,7 +158,6 @@ class DesignerAgent(BaseAgent):
                 except OSError:
                     pass
 
-        # 精简 gaps：分支优先，限制总数（避免 prompt 爆炸）
         MAX_GAPS = 30
         branch_gaps = [g for g in coverage_gaps if g.get("type") == "branch"]
         line_gaps = [g for g in coverage_gaps if g.get("type") == "line"]
@@ -169,15 +172,9 @@ class DesignerAgent(BaseAgent):
             if gap.get("type") in ("branch", "line"):
                 lineno = gap["line"]
                 code = src_lines.get(lineno, "")
-                if code:
-                    gaps_text += f"{i}. [{gap['type']}] Line {lineno}: `{code.strip()}`\n"
-                else:
-                    gaps_text += f"{i}. [{gap['type']}] Line {lineno}: {gap['detail']}\n"
+                gaps_text += f"{i}. [{gap['type']}] Line {lineno}: `{code.strip()}`\n" if code else f"{i}. [{gap['type']}] Line {lineno}: {gap['detail']}\n"
             else:
-                flag = gap.get("flag", "")
-                long_ = gap.get("long", "")
-                desc = gap.get("desc", "")
-                gaps_text += f"{i}. Option {flag}/{long_}: {desc}\n"
+                gaps_text += f"{i}. Option {gap.get('flag', '')}/{gap.get('long', '')}: {gap.get('desc', '')}\n"
         if total_skipped > 0:
             gaps_text += f"\n(... and {total_skipped} more uncovered items)\n"
 
@@ -190,17 +187,48 @@ class DesignerAgent(BaseAgent):
             summary_text = f"Lines: {lc}/{lt} covered. Branches: {bc}/{bt} covered."
 
         existing_files_text = ", ".join(
-            tf["filename"] for tf in existing
-            if tf["filename"].startswith(f"test_{safe_name}_")
+            tf["filename"] for tf in existing if tf["filename"].startswith(f"test_{safe_name}_")
         ) or "none"
 
-        # 构建接口签名上下文（API 接口最关键的信息）
         api_context = ""
         if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
             ctx = build_interface_context(iface_name, structural, project_path)
             api_context = format_context_for_prompt(ctx)
 
-        # 读取现有通过用例的代码作为参考
+        user_message = render_template(
+            self._sup_text_prompt,
+            IFACE_NAME=iface_name,
+            SAFE_NAME=safe_name,
+            EXISTING_FILES=existing_files_text,
+            COVERAGE_SUMMARY=summary_text,
+            COVERAGE_GAPS=gaps_text.strip(),
+            API_CONTEXT=api_context,
+        )
+
+        messages = [
+            {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
+            {"role": "user", "content": user_message},
+        ]
+        return self.llm.chat(messages)
+
+    def _supplement_code(
+        self,
+        iface: InterfaceInfo,
+        safe_name: str,
+        output_dir: str,
+        existing: list[dict],
+        structural: dict | None,
+        project_path: str | None,
+        text_content: str,
+    ) -> dict | list | None:
+        """基于补充文本用例生成测试代码"""
+        iface_name = iface.name
+
+        api_context = ""
+        if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
+            ctx = build_interface_context(iface_name, structural, project_path)
+            api_context = format_context_for_prompt(ctx)
+
         ref_code = ""
         for tf in existing:
             if tf["filename"].startswith(f"test_{safe_name}_"):
@@ -214,17 +242,20 @@ class DesignerAgent(BaseAgent):
                 except OSError:
                     pass
 
-        return render_template(
-            prompt_template,
+        user_message = render_template(
+            self._sup_code_prompt,
             IFACE_NAME=iface_name,
             SAFE_NAME=safe_name,
-            CATEGORY="fun|abn",
-            EXISTING_FILES=existing_files_text,
-            COVERAGE_SUMMARY=summary_text,
-            COVERAGE_GAPS=gaps_text.strip(),
             API_CONTEXT=api_context,
             REFERENCE_CODE=ref_code,
         )
+
+        msg_content = f"{user_message}\n\n## Test Design to Implement\n\n{text_content}"
+        messages = [
+            {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
+            {"role": "user", "content": msg_content},
+        ]
+        return self.llm.chat_json(messages)
 
     def _write_supplement_files(
         self,
