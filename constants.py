@@ -4,9 +4,11 @@
 新增测试类型或修改命名规则只需改此文件。
 """
 
+import json
 import logging
 import os
 import re
+from typing import Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -237,3 +239,181 @@ def load_skill_guide(category: str) -> str:
     except Exception as e:
         logger.warning(f"加载 skill guide 失败 ({category}): {e}")
         return ""
+
+
+# ============================================================
+# LLM 后端常量
+# ============================================================
+LLM_MAX_RETRIES = 3
+LLM_RETRY_WAIT_SECONDS = 30  # 恒定等待
+
+
+# ============================================================
+# LLM 后端 Protocol（接口约束）
+# ============================================================
+
+
+@runtime_checkable
+class LLMBackend(Protocol):
+    """所有 LLM 客户端必须实现的接口"""
+
+    def chat(
+        self,
+        messages: list[dict],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        expect_json: bool = False,
+    ) -> tuple[str, bool]: ...
+
+    def chat_json(self, messages: list[dict], **kwargs) -> dict: ...
+
+
+# ============================================================
+# 共用 JSON 提取（所有 LLM 客户端共享）
+# ============================================================
+
+
+def extract_json_from_response(text: str) -> dict:
+    """从 LLM 回复中提取 JSON（兼容 markdown code block、截断修复）。
+
+    提取顺序: 直接解析 → {…} → […] → 截断修复。
+    所有 LLM 客户端的 chat_json() 应统一调用本函数。
+    """
+    text = text.strip()
+
+    # 去除 markdown code block
+    if text.startswith("```"):
+        lines = text.split("\n")
+        lines = [ln for ln in lines if not ln.strip().startswith("```")]
+        text = "\n".join(lines)
+
+    # 1. 直接解析
+    try:
+        return _sanitize_json_result(json.loads(text))
+    except json.JSONDecodeError:
+        pass
+
+    # 2. 提取 {...}
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        try:
+            return _sanitize_json_result(json.loads(text[start:end + 1]))
+        except json.JSONDecodeError:
+            pass
+
+    # 3. 提取 [...]
+    start = text.find("[")
+    end = text.rfind("]")
+    if start != -1 and end > start:
+        try:
+            return _sanitize_json_result({"items": json.loads(text[start:end + 1])})
+        except json.JSONDecodeError:
+            pass
+
+    # 4. 截断修复
+    repaired = _repair_truncated_json(text)
+    repaired = re.sub(r',\s*\{[^}]*$', '', repaired)
+    repaired = _repair_truncated_json(repaired)
+    try:
+        result = json.loads(repaired)
+        logger.info("截断 JSON 修复成功")
+        if isinstance(result, dict):
+            result["_truncated"] = True
+        return _sanitize_json_result(result)
+    except json.JSONDecodeError:
+        pass
+
+    raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{text[:500]}")
+
+
+def _repair_truncated_json(text: str) -> str:
+    """尝试修复被截断的 JSON（关闭未闭合的括号）"""
+    stack: list[str] = []
+    in_string = False
+    escape_next = False
+
+    for ch in text:
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == '\\':
+            escape_next = True
+            continue
+        if ch == '"' and not escape_next:
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in ('{', '['):
+            stack.append(ch)
+        elif (ch == '}' and stack and stack[-1] == '{') or \
+             (ch == ']' and stack and stack[-1] == '['):
+            stack.pop()
+
+    repair = text.rstrip()
+    if in_string:
+        repair += '"'
+    while stack:
+        bracket = stack.pop()
+        repair += '}' if bracket == '{' else ']'
+    return repair
+
+
+def _sanitize_json_result(data) -> dict:
+    """展平 LLM 返回 JSON 中的嵌套 list，过滤非 dict 元素。
+
+    LLM 偶尔返回 {"issues": [[{...}, {...}]]} 而非 {"issues": [{...}, {...}]}，
+    此方法在源头统一清洗。
+    """
+    if not isinstance(data, dict):
+        return data
+    for key, value in data.items():
+        if not isinstance(value, list) or not value:
+            continue
+        has_complex = any(isinstance(x, (dict, list)) for x in value)
+        if not has_complex:
+            continue
+        flat: list[dict] = []
+        for item in value:
+            if isinstance(item, dict):
+                flat.append(item)
+            elif isinstance(item, list):
+                flat.extend(x for x in item if isinstance(x, dict))
+        if len(flat) != len(value):
+            logger.warning(
+                f"LLM 返回字段 '{key}' 含畸形数据，已清洗: {len(value)} → {len(flat)}"
+            )
+        data[key] = flat
+    return data
+
+
+def llm_retry(call_fn, *, label: str, max_retries: int = LLM_MAX_RETRIES,
+              wait: int = LLM_RETRY_WAIT_SECONDS):
+    """通用 LLM 重试循环。
+
+    Args:
+        call_fn: 无参 callable，返回结果或抛异常
+        label: 日志标识（如 "ClaudeCLI"）
+        max_retries: 最大重试次数
+        wait: 每次失败后等待秒数（恒定）
+
+    Returns:
+        call_fn 的返回值
+    """
+    import time as _time
+
+    last_error: Exception | None = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            return call_fn()
+        except Exception as e:
+            last_error = e
+            logger.warning(f"[{label}] 失败 ({attempt}/{max_retries}): {e}")
+            if attempt < max_retries:
+                _time.sleep(wait)
+
+    raise RuntimeError(
+        f"[{label}] 在 {max_retries} 次重试后仍然失败: {last_error}"
+    )
+

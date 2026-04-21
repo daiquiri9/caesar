@@ -6,7 +6,6 @@
 
 import json
 import logging
-import re
 import threading
 import time
 from dataclasses import dataclass
@@ -236,132 +235,10 @@ class LLMClient:
         Returns:
             解析后的 dict，如果被截断会包含 _truncated=True
         """
+        from constants import extract_json_from_response
+
         content, was_truncated = self.chat(messages, expect_json=True, **kwargs)
-
-        # 尝试从回复中提取 JSON
-        # LLM 可能返回 ```json ... ``` 包裹的内容
-        text = content.strip()
-        if text.startswith("```"):
-            # 去除 markdown 代码块标记
-            lines = text.split("\n")
-            # 去掉第一行 (```json) 和最后一行 (```)
-            lines = [l for l in lines if not l.strip().startswith("```")]
-            text = "\n".join(lines)
-
-        try:
-            result = json.loads(text)
-            if was_truncated and isinstance(result, dict):
-                result["_truncated"] = True
-            return self._sanitize_json_result(result)
-        except json.JSONDecodeError as e:
-            logger.debug("JSON 直接解析失败: %s", e)
-
-        # 尝试找到第一个 { 和最后一个 } 之间的内容
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            try:
-                result = json.loads(text[start : end + 1])
-                if was_truncated and isinstance(result, dict):
-                    result["_truncated"] = True
-                return self._sanitize_json_result(result)
-            except json.JSONDecodeError as e:
-                logger.debug("JSON {} 提取解析失败: %s", e)
-
-        # 尝试找到第一个 [ 和最后一个 ] 之间的内容
-        start = text.find("[")
-        end = text.rfind("]")
-        if start != -1 and end != -1 and end > start:
-            try:
-                return self._sanitize_json_result({"items": json.loads(text[start : end + 1])})
-            except json.JSONDecodeError as e:
-                logger.debug("JSON [] 提取解析失败: %s", e)
-
-        # 最后尝试修复被截断的 JSON（max_tokens 截断场景）
-        logger.warning("尝试修复截断的 JSON...")
-        repaired = self._repair_truncated_json(text)
-        # 截断点可能在数组元素中间，去掉最后一个不完整的元素
-        repaired = re.sub(r',\s*\{[^}]*$', '', repaired)  # 去掉末尾不完整的 {...
-        repaired = self._repair_truncated_json(repaired)   # 再次闭合括号
-        try:
-            result = json.loads(repaired)
-            logger.info("截断 JSON 修复成功")
-            if isinstance(result, dict):
-                result["_truncated"] = True
-            return self._sanitize_json_result(result)
-        except json.JSONDecodeError as e:
-            logger.debug("截断 JSON 修复后解析仍失败: %s", e)
-
-        raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{content[:500]}")
-
-    @staticmethod
-    def _sanitize_json_result(data) -> dict:
-        """展平 LLM 返回 JSON 中的嵌套 list，过滤非 dict 元素。
-
-        LLM 偶尔返回 {"issues": [[{...}, {...}]]} 而非 {"issues": [{...}, {...}]}，
-        此方法在源头统一清洗，下游 Agent 无需各自防御。
-
-        注意：纯标量列表（如 ["问题1", "问题2"]）保持原样，不做清洗。
-        """
-        if not isinstance(data, dict):
-            return data
-        for key, value in data.items():
-            if not isinstance(value, list) or not value:
-                continue
-            # 纯标量列表（str/int/float）→ 保持原样
-            has_complex = any(isinstance(x, (dict, list)) for x in value)
-            if not has_complex:
-                continue
-            # 含 dict 或嵌套 list → 展平并过滤
-            flat: list[dict] = []
-            for item in value:
-                if isinstance(item, dict):
-                    flat.append(item)
-                elif isinstance(item, list):
-                    flat.extend(x for x in item if isinstance(x, dict))
-            if len(flat) != len(value):
-                logger.warning(
-                    f"LLM 返回字段 '{key}' 含畸形数据，已清洗: {len(value)} → {len(flat)}"
-                )
-            data[key] = flat
-        return data
-
-    @staticmethod
-    def _repair_truncated_json(text: str) -> str:
-        """尝试修复被截断的 JSON（关闭未闭合的括号）"""
-        # 统计未闭合的括号
-        stack = []
-        in_string = False
-        escape_next = False
-
-        for ch in text:
-            if escape_next:
-                escape_next = False
-                continue
-            if ch == '\\':
-                escape_next = True
-                continue
-            if ch == '"' and not escape_next:
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
-            if ch in ('{', '['):
-                stack.append(ch)
-            elif (ch == '}' and stack and stack[-1] == '{') or (ch == ']' and stack and stack[-1] == '['):
-                stack.pop()
-
-        # 如果在字符串中被截断，先关闭字符串
-        repair = text.rstrip()
-        if in_string:
-            repair += '"'
-
-        # 关闭所有未闭合的括号
-        while stack:
-            bracket = stack.pop()
-            if bracket == '{':
-                repair += '}'
-            elif bracket == '[':
-                repair += ']'
-
-        return repair
+        result = extract_json_from_response(content)
+        if was_truncated and isinstance(result, dict):
+            result["_truncated"] = True
+        return result

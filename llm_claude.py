@@ -4,16 +4,19 @@
   - ClaudeCLIClient:  通过 `claude -p` 子进程调用
   - ClaudeSDKClient:  通过 claude-agent-sdk Python 包调用
 
-两者都实现与 LLMClient 相同的 chat() / chat_json() 接口，
+两者都实现 LLMBackend Protocol 的 chat() / chat_json() 接口，
 可在 Orchestrator 中无缝替换。
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
-import time
+
+from constants import (
+    extract_json_from_response,
+    llm_retry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,45 +43,6 @@ def _build_prompt_text(messages: list[dict]) -> tuple[str, str]:
     return "\n\n".join(system_parts), "\n\n".join(user_parts)
 
 
-def _extract_json(text: str) -> dict:
-    """从 LLM 回复中提取 JSON（兼容 markdown code block 包裹）。
-
-    复用 LLMClient 相同的提取逻辑。
-    """
-    text = text.strip()
-    # 去除 markdown code block
-    if text.startswith("```"):
-        lines = text.split("\n")
-        lines = [l for l in lines if not l.strip().startswith("```")]
-        text = "\n".join(lines)
-
-    # 直接解析
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    # 提取 {...}
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        try:
-            return json.loads(text[start:end + 1])
-        except json.JSONDecodeError:
-            pass
-
-    # 提取 [...]
-    start = text.find("[")
-    end = text.rfind("]")
-    if start != -1 and end > start:
-        try:
-            return {"items": json.loads(text[start:end + 1])}
-        except json.JSONDecodeError:
-            pass
-
-    raise ValueError(f"无法从回复中解析 JSON:\n{text[:500]}")
-
-
 # ═══════════════════════════════════════════════════════════════
 # CLI 模式: claude -p
 # ═══════════════════════════════════════════════════════════════
@@ -89,8 +53,6 @@ class ClaudeCLIClient:
     每次 chat() 调用 spawn 一个 `claude -p` 进程，
     将 system + user prompt 通过 stdin 传入，stdout 读取回复。
     """
-
-    MAX_RETRIES = 3
 
     def __init__(self, model: str = ""):
         self.model = model
@@ -106,6 +68,25 @@ class ClaudeCLIClient:
                 "claude CLI 未安装，请先安装: "
                 "curl -fsSL https://claude.ai/install.sh | bash"
             ) from None
+
+    def _call_once(self, cmd: list[str], user_prompt: str) -> str:
+        """单次 claude -p 调用"""
+        proc = subprocess.run(
+            cmd,
+            input=user_prompt,
+            capture_output=True,
+            text=True,
+            timeout=300,  # 5 分钟超时
+        )
+        if proc.returncode != 0:
+            stderr = proc.stderr.strip()
+            raise RuntimeError(
+                f"claude -p 退出码 {proc.returncode}: {stderr[:500]}"
+            )
+        content = proc.stdout.strip()
+        if not content:
+            raise ValueError("claude -p 返回空内容")
+        return content
 
     def chat(
         self,
@@ -130,46 +111,16 @@ class ClaudeCLIClient:
         # --allowedTools 空 = 不允许任何工具（纯对话）
         cmd.extend(["--allowedTools", ""])
 
-        last_error: Exception | None = None
-        for attempt in range(1, self.MAX_RETRIES + 1):
-            try:
-                logger.debug(
-                    f"[ClaudeCLI] 调用 ({attempt}/{self.MAX_RETRIES}), "
-                    f"prompt 长度: {len(user_prompt)}"
-                )
-                proc = subprocess.run(
-                    cmd,
-                    input=user_prompt,
-                    capture_output=True,
-                    text=True,
-                    timeout=300,  # 5 分钟超时
-                )
-                if proc.returncode != 0:
-                    stderr = proc.stderr.strip()
-                    raise RuntimeError(
-                        f"claude -p 退出码 {proc.returncode}: {stderr[:500]}"
-                    )
-                content = proc.stdout.strip()
-                if not content:
-                    raise ValueError("claude -p 返回空内容")
-
-                logger.debug(f"[ClaudeCLI] 回复长度: {len(content)}")
-                return content, False
-
-            except Exception as e:
-                last_error = e
-                logger.warning(f"[ClaudeCLI] 失败 ({attempt}/{self.MAX_RETRIES}): {e}")
-                if attempt < self.MAX_RETRIES:
-                    time.sleep(5 * attempt)
-
-        raise RuntimeError(
-            f"claude -p 在 {self.MAX_RETRIES} 次重试后仍然失败: {last_error}"
+        content = llm_retry(
+            lambda: self._call_once(cmd, user_prompt),
+            label="ClaudeCLI",
         )
+        return content, False
 
     def chat_json(self, messages: list[dict], **kwargs) -> dict:
         """发送消息并期望 JSON 格式回复"""
         content, _ = self.chat(messages, expect_json=True, **kwargs)
-        return _extract_json(content)
+        return extract_json_from_response(content)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -179,10 +130,8 @@ class ClaudeCLIClient:
 class ClaudeAgentSDKClient:
     """通过 claude-agent-sdk Python 包调用 Claude Code
 
-    使用 query() async API，通过 anyio.from_thread.run() 在同步上下文中调用。
+    使用 query() async API，通过 asyncio.run() 在同步上下文中调用。
     """
-
-    MAX_RETRIES = 3
 
     def __init__(self, model: str = ""):
         self.model = model
@@ -244,7 +193,11 @@ class ClaudeAgentSDKClient:
                         f"{e}\n--- Claude CLI stderr ({len(stderr_lines)} lines) ---\n{stderr_text}"
                     ) from e
                 raise
-            return "\n".join(parts)
+
+            content = "\n".join(parts)
+            if not content:
+                raise ValueError("claude-agent-sdk 返回空内容")
+            return content
 
         return asyncio.run(_run())
 
@@ -261,44 +214,13 @@ class ClaudeAgentSDKClient:
             (回复文本, 是否被截断)
         """
         system_prompt, user_prompt = _build_prompt_text(messages)
-
-        last_error: Exception | None = None
-        for attempt in range(1, self.MAX_RETRIES + 1):
-            try:
-                logger.debug(
-                    f"[ClaudeSDK] 调用 ({attempt}/{self.MAX_RETRIES}), "
-                    f"prompt 长度: {len(user_prompt)}"
-                )
-                content = self._query_sync(system_prompt, user_prompt)
-                if not content:
-                    raise ValueError("claude-agent-sdk 返回空内容")
-
-                logger.debug(f"[ClaudeSDK] 回复长度: {len(content)}")
-                return content, False
-
-            except Exception as e:
-                last_error = e
-                err_str = str(e)
-                is_rate_limit = "exit code 1" in err_str
-                if is_rate_limit:
-                    wait = 60 * attempt  # 速率限制：60s / 120s / 180s
-                    logger.warning(
-                        f"[ClaudeSDK] 疑似速率限制 ({attempt}/{self.MAX_RETRIES}), "
-                        f"等待 {wait}s: {e}"
-                    )
-                else:
-                    wait = 10 * attempt
-                    logger.warning(
-                        f"[ClaudeSDK] 失败 ({attempt}/{self.MAX_RETRIES}): {e}"
-                    )
-                if attempt < self.MAX_RETRIES:
-                    time.sleep(wait)
-
-        raise RuntimeError(
-            f"claude-agent-sdk 在 {self.MAX_RETRIES} 次重试后仍然失败: {last_error}"
+        content = llm_retry(
+            lambda: self._query_sync(system_prompt, user_prompt),
+            label="ClaudeSDK",
         )
+        return content, False
 
     def chat_json(self, messages: list[dict], **kwargs) -> dict:
         """发送消息并期望 JSON 格式回复"""
         content, _ = self.chat(messages, expect_json=True, **kwargs)
-        return _extract_json(content)
+        return extract_json_from_response(content)
