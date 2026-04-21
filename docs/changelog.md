@@ -705,6 +705,126 @@
 
 ---
 
+## 2026-04-10 Code Review A系列 — 架构大重构
+
+**背景**：对覆盖率模块首轮实现做全面架构检视，修复 DRY 违反、参数冗余、数据契约散落等问题。
+
+### 规则泛化与 lcov 逻辑去重（`25ecd41`, `3e2894c`, `3e85799`）
+
+- `rules.py`：`fix-include-path` 规则从 uuid 硬编码改为通用 `<proj/header.h>` 模式匹配
+- `coverage.py`：提取 `_iter_target_lines()` 生成器，消除 lcov 数据行解析逻辑重复
+- `orchestrator.py`：精简 `_process_one_interface`，移除 `idx/total/completed/project_name` 等冗余参数
+
+### 单元测试补全（`3eade70`）
+
+- `tests/`：新增 `auto_fixer/rules` 和 `coverage.py` 共 31 个测试用例
+
+### 数据契约落地与 Shell 修复扩展（`a2ab784`, `c2c11ee`, `4aad283`）
+
+- `orchestrator.py`：内部完全迁移为 `InterfaceCatalog/InterfaceInfo`，消除裸 dict 传递
+- `auto_fixer.py`：支持 `.sh` 文件修复，将 LLM 自创的 `report_results/test_pass/test_fail` 替换为 `lib_test.sh` 标准 API
+- `lib/lib_test.sh`：新增 `assert_ne` / `assert_contains`，designer prompt 同步更新
+
+---
+
+## 2026-04-12 源码只读保护 + 头文件真实路径提取
+
+**背景**：`docker_manager` 曾将 `.h` 重命名为 `.h.bak` 规避冲突，导致 tree-sitter 丢失声明；同时 LLM 猜 basename 造成 include 路径错误。
+
+### 源码只读规则落地（`fc18534`, `a185ff7`, `d58a672`）
+
+- `docker_manager.py`：删除 `.h → .h.bak` 重命名逻辑，改用编译参数 `-I`/`-isystem` 规避冲突
+- `source_reader.py`：添加 `.h.bak` 扫描兜底（过渡期防护）
+- `GEMINI.md` + `.agents/workflows/review.md`：新增规则 8（被测项目源码只读）与检视维度 2l
+
+### 头文件写法精确提取（`ae00ae9`, `4c71f9a`）
+
+- `context_builder.py`：从项目源码 `#include` 行提取头文件真实写法，不再猜 basename
+- `designer.py`：修复 CLI 接口未转 `InterfaceInfo` 导致的 `AttributeError`
+
+---
+
+## 2026-04-13 ~ 04-14 数据契约全面迁移 + LLM 降级优化
+
+**背景**：Agent 签名全面升级，同时修复端点降级对 429 限流的漏判和多端点轮转逻辑。
+
+### Agent 签名迁移（`b6334fc`, `f1b9912`）
+
+- 所有 Agent 方法签名从裸 `dict` 迁移到 `InterfaceInfo/InterfaceCatalog`，消除跨模块类型不安全
+- `reviewer.py`：`_check_coverage` 改用 `list[InterfaceInfo]` 参数
+
+### LLM 重试策略完善（`b314b36`, `de363e6`）
+
+- `llm_client.py`：429 限流错误也触发端点降级 fallback（此前只识别 timeout）
+- 重试策略重构为多端点轮转循环
+
+---
+
+## 2026-04-14 ~ 04-17 覆盖率补充阶段 + 编译环境修复
+
+**背景**：补充用例生成的覆盖率驱动机制，以及状态管理与编译环境的系列修复。
+
+### 状态管理增强（`c47a074`, `cff568d`）
+
+- `orchestrator.py`：`state.json` 新增自动备份与恢复功能
+- `main.py`：新增 `--clean` 参数，替代手动删除 `state.json`
+
+### 覆盖率补充阶段（`23dc8c6`, `c651d15`, `45855dd`, `4c8ec93`）
+
+- `orchestrator.py`：`--coverage` 模式新增独立覆盖率补充阶段，在 run pass 后触发
+- `coverage.py`：覆盖率编译改为项目构建系统驱动（`rpmbuild -bc`），修复 `config.h` 等生成头文件缺失问题
+- 修复覆盖率数据不可用时误报"已满足"的 bug
+
+### 编译与 EXPORT 宏修复（`10b6605`, `a3b650d`, `4786907`, `006fefa`, `8583f2c`）
+
+- 覆盖率编译路径统一追加 `-DEXPORT=`，解决项目头文件自定义宏导致的编译失败
+- `--clean` 同时清理 `.bak` 文件
+- 覆盖率补充 prompt 注入接口签名、参考代码和源码行，提升补充用例质量
+- 修复 `fffeb88`/`6cb1b1f`：子进程 PATH 不含 `/opt/homebrew/bin`，`docker`/`clang` 找不到的问题
+
+---
+
+## 2026-04-18 Code Review 修复 + 架构检视 A系列收尾
+
+**背景**：12 项代码检视修复 + 架构级 A-1/A-4/A-7/A-8 issue 处理。
+
+### 代码检视修复（`0ffab41`, `887ccc0`）
+
+- `orchestrator.py`：提取工具函数、消除 magic number、统一错误日志格式
+- 架构修复 A-1（接口签名统一）、A-4（泛化规则）、A-7（生成器抽取）、A-8（参数精简）
+
+---
+
+## 2026-04-20 Orchestrator 拆分 + Claude SDK 后端
+
+**背景**：Orchestrator 单文件超 500 行，拆分为职责清晰的三个模块；同时新增 Claude 作为 LLM 后端。
+
+### Orchestrator 模块化（`d90082e`, `14731c8`, `7778ba9`）
+
+- 拆分为 `orchestrator.py`（主控）+ `coverage_manager.py`（覆盖率）+ `state_persister.py`（状态）
+- `merge_test_files` 提升为跨模块公共函数（去下划线前缀）
+
+### Claude LLM 后端（`ff95643`, `652587f`, `7b8937f`, `714b056`）
+
+- 新增 `--claude-cli` / `--claude-sdk` 两种 Claude 接入方式
+- 修复 `anyio.run()` 连续调用 exit code 1，改用 `asyncio.run()`；加大限流重试间隔
+
+---
+
+## 2026-04-21 架构检视 C/R 系列 + 日志清理（before gemini merge）
+
+### LLM 后端架构修复（`0dcca64`）
+
+- C-1~C-6：统一端点配置加载、错误分类、超时参数传递等 6 项架构问题
+
+### 检视修复与日志（`d5c6fdc`, `388094a`, `78e086f`, `5ffda80`）
+
+- R-1~R-4：消除跨文件硬编码、提取公共方法
+- 修复 review-run 循环中部分日志缺失问题
+- 移除 Claude SDK debug-to-stderr 临时诊断代码；stderr 过滤只保留 ERROR 级别
+
+---
+
 ## 设计决策备忘
 
 

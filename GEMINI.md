@@ -159,3 +159,23 @@ LLM prompt 中的约束 **不能与代码逻辑矛盾**：
 1. tree-sitter 扫描丢失 14 个公开 API 声明
 2. 接口数从 22 骤降到 8
 3. 触发 `.h.bak` 兜底 hack 的连锁问题
+
+---
+
+## 9. Git Merge 策略
+
+能 fast-forward 的分支**必须 FF merge**，禁止用 `--no-ff` 制造无意义的 merge commit。
+
+```bash
+# ✅ 正确：能 FF 就 FF
+git merge gemini
+
+# ❌ 错误：强制产生 merge commit
+git merge gemini --no-ff
+```
+
+判断是否可以 FF：若目标分支（如 `main`）自从 source 分支（如 `gemini`）创建以来没有新的 commit，则一定可以 FF。
+如果不小心用了 `--no-ff` 且已经 push，补救步骤：
+1. `git reset --hard HEAD~1`
+2. `git merge <branch>`（不加 `--no-ff`）
+3. `git push --force-with-lease origin <branch>`
