@@ -11,19 +11,19 @@ from __future__ import annotations
 import os
 from abc import ABC
 
-from llm_client import LLMClient
+from constants import LLMBackend
 
 
 class BaseAgent(ABC):
     """所有 LLM 驱动的 Agent 的抽象基类
 
     子类通过 super().__init__(llm, prompts_dir) 获得：
-      - self.llm: LLM 客户端
+      - self.llm: LLM 客户端（任何实现 LLMBackend Protocol 的对象）
       - self.prompts_dir: 提示词目录
       - self._load_prompt(): 加载提示词文件
     """
 
-    def __init__(self, llm: LLMClient, prompts_dir: str):
+    def __init__(self, llm: LLMBackend, prompts_dir: str):
         self.llm = llm
         self.prompts_dir = prompts_dir
 

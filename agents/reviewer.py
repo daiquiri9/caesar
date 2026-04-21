@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from agents.base import BaseAgent
 from constants import (
     ACTIVE_CATEGORIES,
+    LLM_ISSUE_TYPE_WHITELIST,
     TEST_CATEGORY_KEYS,
     TEST_LIB_FILES,
     TIMEOUT_SHELL_SYNTAX,
@@ -30,44 +31,7 @@ from models import InterfaceInfo, ReviewIssue, ReviewReport, schema_example
 
 logger = logging.getLogger(__name__)
 
-# LLM 审查返回的 issue.type 白名单（只有这些类型会被接受并触发修复）
-# 不在此集合中的 type（如 "suggestion"、"improvement"、"style"）会被过滤
-_LLM_ISSUE_TYPE_WHITELIST = frozenset({
-    # 逻辑错误
-    "logic_error",
-    "assertion_logic",
-    # 安全/崩溃
-    "safety_issue",
-    "null_crash",
-    # 资源泄漏
-    "resource_leak",
-    # 结构重复
-    "duplicate_test",
-    # 框架误用
-    "framework_misuse",
-    # 目标 API 缺失
-    "target_api_missing",
-    # 覆盖性
-    "coverage_gap",
-    "missing_pair",
-    "design_code_mismatch",
-    # 语法
-    "syntax_error",
-    "compile_error",
-    "missing_main",
-    # 断言
-    "no_assertion",
-    # 反模式（不可自动修复）
-    "structure_violation",
-    # 知识库匹配
-    "knowledge_null_crash",
-    "knowledge_framework_misuse",
-    "knowledge_assertion_logic",
-    "knowledge_compile_error",
-    # shellcheck
-    "shellcheck",
-    "missing_shared_lib",
-})
+
 
 
 class ReviewerAgent(BaseAgent):
@@ -609,7 +573,7 @@ class ReviewerAgent(BaseAgent):
                 before_filter = len(issues)
                 issues = [
                     i for i in issues
-                    if i.get("type", "") in _LLM_ISSUE_TYPE_WHITELIST
+                    if i.get("type", "") in LLM_ISSUE_TYPE_WHITELIST
                 ]
                 skipped = before_filter - len(issues)
                 if skipped:
