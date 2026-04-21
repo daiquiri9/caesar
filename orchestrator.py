@@ -578,6 +578,8 @@ class Orchestrator:
         is_first_gen = not skip_llm_review
         stale_reviewer: dict[str, set[str]] = {}
         stale_runner: dict[str, set[str]] = {}
+        # 上一轮修复是否实际写入了文件；False 时跳过 stale 检测（防止 API 异常误删）
+        last_fix_succeeded = True
 
         for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
             # Review
@@ -590,15 +592,19 @@ class Orchestrator:
                 logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
                 self._log_issues(issues)
 
-                # 检查审查死循环（连续两轮同一文件报同一类错误）
-                issues = self._detect_and_purge_stale(
-                    issues, stale_reviewer, all_test_files, "审查反馈"
-                )
+                # 仅在上轮修复实际产出文件时才做 stale 检测，避免 API 故障误杀
+                if last_fix_succeeded:
+                    issues = self._detect_and_purge_stale(
+                        issues, stale_reviewer, all_test_files, "审查反馈"
+                    )
 
                 if issues:
                     self._accumulate_knowledge(issues, "reviewer", fix_round)
                     if fix_round < self.MAX_FIX_PER_INTERFACE:
-                        self._fix_and_merge(catalog, structural, issues, all_test_files)
+                        fix_count = self._fix_and_merge(catalog, structural, issues, all_test_files)
+                        last_fix_succeeded = fix_count > 0
+                        if not last_fix_succeeded:
+                            logger.warning("修复未产出任何文件（可能 LLM API 异常），下轮跳过 stale 追踪")
                         is_first_gen = False
                         continue
                     else:
@@ -640,15 +646,19 @@ class Orchestrator:
             )
             self._log_issues(failures)
 
-            # 检查运行死循环
-            failures = self._detect_and_purge_stale(
-                failures, stale_runner, all_test_files, "运行失败"
-            )
+            # 仅在上轮修复实际产出文件时才做 stale 检测
+            if last_fix_succeeded:
+                failures = self._detect_and_purge_stale(
+                    failures, stale_runner, all_test_files, "运行失败"
+                )
 
             if failures:
                 self._accumulate_knowledge(failures, "runner", fix_round)
                 if fix_round < self.MAX_FIX_PER_INTERFACE:
-                    self._fix_and_merge(catalog, structural, failures, all_test_files)
+                    fix_count = self._fix_and_merge(catalog, structural, failures, all_test_files)
+                    last_fix_succeeded = fix_count > 0
+                    if not last_fix_succeeded:
+                        logger.warning("修复未产出任何文件（可能 LLM API 异常），下轮跳过 stale 追踪")
                     is_first_gen = False
                 else:
                     self._log_fix_exhausted(iface_name, "运行", failures)
@@ -702,14 +712,18 @@ class Orchestrator:
         structural: dict,
         feedback: list[dict],
         all_test_files: list[dict],
-    ) -> None:
-        """调用 Designer 修复并合并结果到 all_test_files（含 auto_fix）"""
+    ) -> int:
+        """调用 Designer 修复并合并结果到 all_test_files（含 auto_fix）。
+
+        返回实际写入的文件数（0 表示 LLM 调用完全失败，如网络异常）。
+        """
         fix_files = self.designer.fix(
             catalog, self.output_dir, feedback=feedback,
             structural=structural, project_path=self.project_path,
         )
         merge_test_files(all_test_files, fix_files)
         auto_fix_test_dir(self.output_dir)
+        return len(fix_files)
 
     def _accumulate_knowledge(
         self, issues: list[dict], source: str, round_num: int
