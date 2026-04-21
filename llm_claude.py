@@ -213,6 +213,11 @@ class ClaudeAgentSDKClient:
 
             def _on_stderr(line: str) -> None:
                 stripped = line.rstrip()
+                if not stripped:
+                    return
+                # 只记录 ERROR 级别，忽略 DEBUG 噪音
+                if "[ERROR]" in stripped:
+                    logger.warning(f"[ClaudeSDK stderr] {stripped}")
                 stderr_lines.append(stripped)
 
             options = ClaudeAgentOptions(
