@@ -515,6 +515,7 @@ class Orchestrator:
             if review["status"] == "fail":
                 issues = review.get("issues", [])
                 logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
+                self._log_issues(issues)
                 self._accumulate_knowledge(issues, "reviewer", fix_round)
                 if fix_round < self.MAX_FIX_PER_INTERFACE:
                     self._fix_and_merge(
@@ -523,7 +524,7 @@ class Orchestrator:
                     is_first_gen = False
                     continue
                 else:
-                    logger.warning(f"接口 {iface_name} 审查修复次数耗尽")
+                    self._log_fix_exhausted(iface_name, "审查", issues)
                     return False
 
             # Review PASS → Run
@@ -556,6 +557,7 @@ class Orchestrator:
                 f"Runner: {run_result['failed']}/{run_result['total']} 失败 "
                 f"(修复轮 {fix_round + 1})"
             )
+            self._log_issues(failures)
             self._accumulate_knowledge(failures, "runner", fix_round)
 
             if fix_round < self.MAX_FIX_PER_INTERFACE:
@@ -564,10 +566,47 @@ class Orchestrator:
                 )
                 is_first_gen = False
             else:
-                logger.warning(f"接口 {iface_name} 运行修复次数耗尽")
+                self._log_fix_exhausted(iface_name, "运行", failures)
                 return False
 
         return False
+
+    @staticmethod
+    def _log_issues(issues: list[dict]) -> None:
+        """逐条输出 issue 详情（文件 + 类型 + 描述）"""
+        for issue in issues:
+            fname = issue.get("file") or issue.get("filename") or "?"
+            itype = issue.get("type", "unknown")
+            desc = (
+                issue.get("description")
+                or issue.get("error")
+                or issue.get("detail")
+                or ""
+            )
+            # 截断过长描述，保留首行
+            first_line = desc.split("\n")[0][:200] if desc else ""
+            logger.warning(f"  ├─ [{itype}] {fname}: {first_line}")
+
+    @staticmethod
+    def _log_fix_exhausted(
+        iface_name: str, phase: str, remaining_issues: list[dict],
+    ) -> None:
+        """修复次数耗尽时的详细日志"""
+        logger.error(
+            f"接口 {iface_name} {phase}修复次数耗尽，"
+            f"仍有 {len(remaining_issues)} 个未解决问题："
+        )
+        for issue in remaining_issues:
+            fname = issue.get("file") or issue.get("filename") or "?"
+            itype = issue.get("type", "unknown")
+            desc = (
+                issue.get("description")
+                or issue.get("error")
+                or issue.get("detail")
+                or ""
+            )
+            first_line = desc.split("\n")[0][:200] if desc else ""
+            logger.error(f"  ├─ [{itype}] {fname}: {first_line}")
 
     def _fix_and_merge(
         self,
