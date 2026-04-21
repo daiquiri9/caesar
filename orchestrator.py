@@ -533,7 +533,37 @@ class Orchestrator:
                     logger.debug(f"删除文件失败 {fname}: {e}")
         # 持久化状态，避免崩溃后断点续跑重新加载已删除文件 (R-3)
         self.state.save({"test_files": [tf["filename"] for tf in all_test_files]})
+        # 将根因写入 unresolved_patterns.md，供后续优化 prompt / auto_fixer
+        self._log_unresolved(to_delete, issues, label)
         return [iss for iss in issues if iss.get("file") not in to_delete]
+
+    def _log_unresolved(
+        self, deleted_files: set[str], issues: list[dict], label: str,
+    ) -> None:
+        """将鸽巢删除的根因追加到 docs/unresolved_patterns.md。"""
+        from datetime import datetime
+        doc_path = os.path.join(os.path.dirname(__file__), "docs", "unresolved_patterns.md")
+        os.makedirs(os.path.dirname(doc_path), exist_ok=True)
+        # 收集每个被删文件的最后一次错误详情
+        entries: list[str] = []
+        for fname in sorted(deleted_files):
+            related = [iss for iss in issues if iss.get("file") == fname]
+            if not related:
+                # 文件已从 issues 中移除，从 tracker 中拿类型
+                entries.append(f"- `{fname}` — {label}（无详情）")
+                continue
+            for iss in related:
+                detail = iss.get("detail", iss.get("message", ""))[:200]
+                entries.append(f"- `{fname}` [{iss.get('type', '?')}] {detail}")
+        if not entries:
+            return
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        block = f"\n### {timestamp} — {label}\n\n" + "\n".join(entries) + "\n"
+        try:
+            with open(doc_path, "a", encoding="utf-8") as f:
+                f.write(block)
+        except OSError as e:
+            logger.debug(f"写入 unresolved_patterns.md 失败: {e}")
 
     def _review_run_loop(
         self,
