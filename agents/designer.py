@@ -669,6 +669,14 @@ assert_succ "output contains myvalue"
 
             issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
 
+            header_hint = ""
+            for iface in catalog.interfaces:
+                if iface.type == "function" and getattr(iface, "file", ""):
+                    safe_name = sanitize_name(iface.name)
+                    if f"test_{safe_name}_" in filename:
+                        header_hint = f"\n4. 本接口实际声明于源文件的 `{iface.file}` 中，请务必 #include 对应的系统或项目头文件。"
+                        break
+
             user_message = f"""请修复以下测试用例。项目名: {project_name}
 
 ## 文件名
@@ -685,7 +693,7 @@ assert_succ "output contains myvalue"
 ## 要求
 1. 修复所有指出的问题
 2. 返回修复后的完整代码
-3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数
+3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数{header_hint}
 
 返回 JSON:
 ```json
