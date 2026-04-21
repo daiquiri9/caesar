@@ -30,7 +30,7 @@ def auto_fix_test_dir(test_dir: str) -> int:
             continue
 
         if filename.endswith(".c"):
-            modified = fix_c_file(original)
+            modified = fix_c_file(original, filename)
         elif filename.endswith(".sh"):
             modified = fix_sh_file(original)
         else:
@@ -45,8 +45,27 @@ def auto_fix_test_dir(test_dir: str) -> int:
     return fixed_count
 
 
-def fix_c_file(content: str) -> str:
+def fix_c_file(content: str, filename: str = "") -> str:
     """对单个 C 文件应用所有确定性修复规则。"""
+
+    # 强制 TEST_START 宏和文件头注释中的名字匹配当前文件名
+    if filename and ('TEST_START' in content or 'Test case:' in content):
+        base_name = filename[:-2] if filename.endswith('.c') else filename
+        
+        # 修复宏调用
+        content = re.sub(
+            r'TEST_START\s*\(\s*["\'][^"\']+["\']\s*\)',
+            f'TEST_START("{base_name}")',
+            content,
+        )
+        
+        # 修复注释头
+        content = re.sub(
+            r'^(\s*\*\s*Test case:\s*)[^\n]+$',
+            rf'\g<1>{base_name}',
+            content,
+            flags=re.MULTILINE,
+        )
 
     # ── 传输层清理（LLM 输出 artifact） ──
 
@@ -103,7 +122,7 @@ def fix_c_file(content: str) -> str:
         if '#include' in content:
             content = re.sub(
                 r'(#include\s)',
-                f'{TEST_LIB_C_INCLUDE}\n\\1',
+                rf'{TEST_LIB_C_INCLUDE}\n\g<1>',
                 content,
                 count=1,
             )
@@ -247,7 +266,7 @@ def _ensure_standard_includes(content: str) -> str:
     if '#include' in content:
         content = re.sub(
             r'(#include\s)',
-            f'{insert}\n\1',
+            rf'{insert}\n\g<1>',
             content,
             count=1,
         )
