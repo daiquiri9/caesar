@@ -75,6 +75,28 @@ class DesignerAgent(BaseAgent):
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
         self._valid_interfaces: set[str] = set()
 
+    @staticmethod
+    def _resolve_header_hint(
+        interface: InterfaceInfo | None = None,
+        catalog: InterfaceCatalog | None = None,
+        filename: str = "",
+    ) -> str:
+        """从接口信息推导头文件提示，供 prompt 注入。
+
+        两种调用方式：
+        - 生成时：传 interface（精确）
+        - 修复时：传 catalog + filename（反查）
+        """
+        if interface and interface.type == "function" and getattr(interface, "file", ""):
+            return f"\n本接口实际声明于源文件的 `{interface.file}` 中，请务必 #include 对应的系统或项目头文件。"
+        if catalog and filename:
+            for iface in catalog.interfaces:
+                if iface.type == "function" and getattr(iface, "file", ""):
+                    safe = sanitize_name(iface.name)
+                    if f"test_{safe}_" in filename:
+                        return f"\n本接口实际声明于源文件的 `{iface.file}` 中，请务必 #include 对应的系统或项目头文件。"
+        return ""
+
     def supplement(
         self,
         iface: InterfaceInfo,
@@ -105,10 +127,16 @@ class DesignerAgent(BaseAgent):
 
         logger.info(f"[Designer] 覆盖率补充两阶段生成: {iface_name} ({len(coverage_gaps)} 个 gaps)")
 
+        # 构建 api_context 一次，两个阶段共享 (R-2)
+        api_context = ""
+        if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
+            ctx = build_interface_context(iface_name, structural, project_path)
+            api_context = format_context_for_prompt(ctx)
+
         # ── 阶段 1: 文本设计 ──
         text_content = self._supplement_text(
             iface, coverage_gaps, coverage_summary, existing,
-            safe_name, structural, project_path
+            safe_name, structural, project_path, api_context
         )
         if not text_content:
             logger.warning(f"[Designer] 补充用例文本生成失败: {iface_name}")
@@ -116,7 +144,7 @@ class DesignerAgent(BaseAgent):
 
         # ── 阶段 2: 代码实现 ──
         code_result = self._supplement_code(
-            iface, safe_name, output_dir, existing, structural, project_path, text_content
+            iface, safe_name, output_dir, existing, project_path, text_content, api_context
         )
         if not code_result:
             logger.warning(f"[Designer] 补充用例代码生成失败: {iface_name}")
@@ -147,11 +175,12 @@ class DesignerAgent(BaseAgent):
         safe_name: str,
         structural: dict | None,
         project_path: str | None,
+        api_context: str = "",
     ) -> str:
         """生成补充用例的文本设计"""
         iface_name = iface.name
 
-        # 构建各类上下文 (同之前)
+        # 构建各类上下文
         src_lines: dict[int, str] = {}
         if project_path and structural:
             proj_name = os.path.basename(os.path.abspath(project_path))
@@ -197,11 +226,6 @@ class DesignerAgent(BaseAgent):
             tf["filename"] for tf in existing if tf["filename"].startswith(f"test_{safe_name}_")
         ) or "none"
 
-        api_context = ""
-        if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
-            ctx = build_interface_context(iface_name, structural, project_path)
-            api_context = format_context_for_prompt(ctx)
-
         user_message = render_template(
             self._sup_text_prompt,
             IFACE_NAME=iface_name,
@@ -224,17 +248,12 @@ class DesignerAgent(BaseAgent):
         safe_name: str,
         output_dir: str,
         existing: list[dict],
-        structural: dict | None,
         project_path: str | None,
         text_content: str,
+        api_context: str = "",
     ) -> dict | list | None:
         """基于补充文本用例生成测试代码"""
         iface_name = iface.name
-
-        api_context = ""
-        if iface.type != INTERFACE_TYPE_CLI and structural and project_path:
-            ctx = build_interface_context(iface_name, structural, project_path)
-            api_context = format_context_for_prompt(ctx)
 
         ref_code = ""
         for tf in existing:
@@ -568,8 +587,9 @@ class DesignerAgent(BaseAgent):
             user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
 
         header_hint = ""
-        if interface.type == "function" and getattr(interface, "file", ""):
-            header_hint = f"\n8. 本接口实际声明于源文件的 `{interface.file}` 中，请务必 #include 对应的系统或项目头文件。"
+        hint = self._resolve_header_hint(interface=interface)
+        if hint:
+            header_hint = f"\n8.{hint}"
 
         user_message += f"""
 
@@ -670,12 +690,9 @@ assert_succ "output contains myvalue"
             issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
 
             header_hint = ""
-            for iface in catalog.interfaces:
-                if iface.type == "function" and getattr(iface, "file", ""):
-                    safe_name = sanitize_name(iface.name)
-                    if f"test_{safe_name}_" in filename:
-                        header_hint = f"\n4. 本接口实际声明于源文件的 `{iface.file}` 中，请务必 #include 对应的系统或项目头文件。"
-                        break
+            hint = self._resolve_header_hint(catalog=catalog, filename=filename)
+            if hint:
+                header_hint = f"\n4.{hint}"
 
             user_message = f"""请修复以下测试用例。项目名: {project_name}
 

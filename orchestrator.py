@@ -6,7 +6,7 @@
 管理状态和日志。
 """
 
-import contextlib
+
 import logging
 import os
 import re
@@ -497,6 +497,44 @@ class Orchestrator:
             skip_llm_review=is_retry,
         )
 
+    def _detect_and_purge_stale(
+        self,
+        issues: list[dict],
+        stale_tracker: dict[str, set[str]],
+        all_test_files: list[dict],
+        label: str,
+    ) -> list[dict]:
+        """检测并清除连续不收敛的文件（同一文件 + 同一错误类型 → 删除）。
+
+        返回过滤后仍需处理的 issues。
+        """
+        to_delete: set[str] = set()
+        for iss in issues:
+            fname = iss.get("file")
+            t = iss.get("type", "unknown")
+            if not fname:
+                continue
+            if t in stale_tracker.get(fname, set()):
+                to_delete.add(fname)
+            else:
+                stale_tracker.setdefault(fname, set()).add(t)
+
+        if not to_delete:
+            return issues
+
+        logger.warning(f"{label}连续未修复，自动丢弃文件: {to_delete}")
+        all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
+        for fname in to_delete:
+            path = os.path.join(self.output_dir, fname)
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError as e:
+                    logger.debug(f"删除文件失败 {fname}: {e}")
+        # 持久化状态，避免崩溃后断点续跑重新加载已删除文件 (R-3)
+        self.state.save({"test_files": [tf["filename"] for tf in all_test_files]})
+        return [iss for iss in issues if iss.get("file") not in to_delete]
+
     def _review_run_loop(
         self,
         iface_name: str,
@@ -523,26 +561,9 @@ class Orchestrator:
                 self._log_issues(issues)
 
                 # 检查审查死循环（连续两轮同一文件报同一类错误）
-                to_delete = set()
-                for iss in issues:
-                    fname = iss.get("file")
-                    t = iss.get("type", "unknown")
-                    if not fname:
-                        continue
-                    if t in stale_reviewer.get(fname, set()):
-                        to_delete.add(fname)
-                    else:
-                        stale_reviewer.setdefault(fname, set()).add(t)
-
-                if to_delete:
-                    logger.warning(f"审查反馈连续未修复，自动丢弃文件: {to_delete}")
-                    all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
-                    for fname in to_delete:
-                        path = os.path.join(self.output_dir, fname)
-                        if os.path.exists(path):
-                            with contextlib.suppress(OSError):
-                                os.remove(path)
-                    issues = [iss for iss in issues if iss.get("file") not in to_delete]
+                issues = self._detect_and_purge_stale(
+                    issues, stale_reviewer, all_test_files, "审查反馈"
+                )
 
                 if issues:
                     self._accumulate_knowledge(issues, "reviewer", fix_round)
@@ -590,26 +611,9 @@ class Orchestrator:
             self._log_issues(failures)
 
             # 检查运行死循环
-            to_delete = set()
-            for fail in failures:
-                fname = fail.get("file")
-                t = fail.get("type", "unknown")
-                if not fname:
-                    continue
-                if t in stale_runner.get(fname, set()):
-                    to_delete.add(fname)
-                else:
-                    stale_runner.setdefault(fname, set()).add(t)
-
-            if to_delete:
-                logger.warning(f"运行失败连续未修复，自动丢弃文件: {to_delete}")
-                all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
-                for fname in to_delete:
-                    path = os.path.join(self.output_dir, fname)
-                    if os.path.exists(path):
-                        with contextlib.suppress(OSError):
-                            os.remove(path)
-                failures = [fail for fail in failures if fail.get("file") not in to_delete]
+            failures = self._detect_and_purge_stale(
+                failures, stale_runner, all_test_files, "运行失败"
+            )
 
             if failures:
                 self._accumulate_knowledge(failures, "runner", fix_round)
