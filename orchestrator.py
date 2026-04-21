@@ -523,7 +523,6 @@ class Orchestrator:
 
                 # 检查审查死循环（连续两轮同一文件报同一类错误）
                 to_delete = set()
-                curr_tracker = {}
                 for iss in issues:
                     fname = iss.get("file")
                     t = iss.get("type", "unknown")
@@ -532,8 +531,7 @@ class Orchestrator:
                     if t in stale_reviewer.get(fname, set()):
                         to_delete.add(fname)
                     else:
-                        curr_tracker.setdefault(fname, set()).add(t)
-                stale_reviewer = curr_tracker
+                        stale_reviewer.setdefault(fname, set()).add(t)
 
                 if to_delete:
                     logger.warning(f"审查反馈连续未修复，自动丢弃文件: {to_delete}")
@@ -592,7 +590,6 @@ class Orchestrator:
 
             # 检查运行死循环
             to_delete = set()
-            curr_tracker = {}
             for fail in failures:
                 fname = fail.get("file")
                 t = fail.get("type", "unknown")
@@ -601,8 +598,7 @@ class Orchestrator:
                 if t in stale_runner.get(fname, set()):
                     to_delete.add(fname)
                 else:
-                    curr_tracker.setdefault(fname, set()).add(t)
-            stale_runner = curr_tracker
+                    stale_runner.setdefault(fname, set()).add(t)
 
             if to_delete:
                 logger.warning(f"运行失败连续未修复，自动丢弃文件: {to_delete}")
