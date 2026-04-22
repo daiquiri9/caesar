@@ -44,10 +44,26 @@ def _build_prompt_text(messages: list[dict]) -> tuple[str, str]:
 
 
 # ═══════════════════════════════════════════════════════════════
+# 共同基类
+# ═══════════════════════════════════════════════════════════════
+
+class _ClaudeBaseClient:
+    """两种 Claude 后端的公共基类，提供 chat_json 的唯一定义。"""
+
+    def chat(self, messages: list[dict], **kwargs) -> tuple[str, bool]:
+        raise NotImplementedError
+
+    def chat_json(self, messages: list[dict], **kwargs) -> dict:
+        """发送消息并期望 JSON 格式回复"""
+        content, _ = self.chat(messages, expect_json=True, **kwargs)
+        return extract_json_from_response(content)
+
+
+# ═══════════════════════════════════════════════════════════════
 # CLI 模式: claude -p
 # ═══════════════════════════════════════════════════════════════
 
-class ClaudeCLIClient:
+class ClaudeCLIClient(_ClaudeBaseClient):
     """通过 `claude -p` 子进程调用 Claude Code
 
     每次 chat() 调用 spawn 一个 `claude -p` 进程，
@@ -117,17 +133,13 @@ class ClaudeCLIClient:
         )
         return content, False
 
-    def chat_json(self, messages: list[dict], **kwargs) -> dict:
-        """发送消息并期望 JSON 格式回复"""
-        content, _ = self.chat(messages, expect_json=True, **kwargs)
-        return extract_json_from_response(content)
 
 
 # ═══════════════════════════════════════════════════════════════
 # SDK 模式: claude-agent-sdk
 # ═══════════════════════════════════════════════════════════════
 
-class ClaudeAgentSDKClient:
+class ClaudeAgentSDKClient(_ClaudeBaseClient):
     """通过 claude-agent-sdk Python 包调用 Claude Code
 
     使用 query() async API，通过 asyncio.run() 在同步上下文中调用。
@@ -220,7 +232,4 @@ class ClaudeAgentSDKClient:
         )
         return content, False
 
-    def chat_json(self, messages: list[dict], **kwargs) -> dict:
-        """发送消息并期望 JSON 格式回复"""
-        content, _ = self.chat(messages, expect_json=True, **kwargs)
-        return extract_json_from_response(content)
+
