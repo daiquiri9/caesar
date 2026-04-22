@@ -298,16 +298,22 @@ class RunnerAgent(BaseAgent):
         filename = failure.get("filename", "unknown")
         raw = failure.get("stderr", "") or failure.get("stdout", "")
 
-        if phase != "compile" and filename.endswith(".sh"):
-            # Shell 测试: 只保留 FAIL 行 + 结果汇总行
+        if phase != "compile":
+            # 无论是 .sh 还是 .c，运行阶段都优先提取关键报错行
             lines = raw.split("\n")
             important = [
                 ln for ln in lines
-                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===")
+                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===") or 
+                   "Assertion" in ln or "Segmentation fault" in ln or "Aborted" in ln
             ]
-            error = "\n".join(important)[:1000] if important else raw[:500]
+            if important:
+                error = "\n".join(important)[:1000]
+            else:
+                # 如果没有特殊标记，取最后 500 字符（运行结果总是在最后），而不是最前面的编译警告
+                error = raw[-500:] if len(raw) > 500 else raw
         else:
-            error = raw[:500]
+            # 编译阶段，取最前面的错误原因
+            error = raw[:1000]
 
         if phase == "compile":
             return f"编译失败 ({filename}): {error}"
