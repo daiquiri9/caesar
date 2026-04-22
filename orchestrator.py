@@ -570,7 +570,7 @@ class Orchestrator:
                 entries.append(f"- `{fname}` — {label}（无详情）")
                 continue
             for iss in related:
-                detail = iss.get("detail", iss.get("message", ""))[:200]
+                detail = iss.get("detail", iss.get("message", ""))
                 entries.append(f"- `{fname}` [{iss.get('type', '?')}] {detail}")
         if not entries:
             return

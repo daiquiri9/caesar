@@ -208,7 +208,7 @@ class AnalyzerAgent(BaseAgent):
         functions = structural.get("functions", [])
         if functions:
             parts.append(f"### 公开函数 ({len(functions)} 个)")
-            for func in functions[:100]:
+            for func in functions:
                 sig = func.get("signature", func.get("name", ""))
                 parts.append(f"  - `{sig}` ({func.get('file', '')}:{func.get('line', '')})")
 
@@ -216,21 +216,21 @@ class AnalyzerAgent(BaseAgent):
         structs = structural.get("structs", [])
         if structs:
             parts.append(f"\n### 结构体 ({len(structs)} 个)")
-            for s in structs[:50]:
+            for s in structs:
                 parts.append(f"  - `{s.get('name', '')}` ({s.get('file', '')})")
 
         # 宏
         macros = structural.get("macros", [])
         if macros:
             parts.append(f"\n### 宏定义 ({len(macros)} 个)")
-            for m in macros[:80]:
-                parts.append(f"  - `{m.get('name', '')}` = `{m.get('value', '')[:60]}`")
+            for m in macros:
+                parts.append(f"  - `{m.get('name', '')}` = `{m.get('value', '')}`")
 
         # 枚举
         enums = structural.get("enums", [])
         if enums:
             parts.append(f"\n### 枚举 ({len(enums)} 个)")
-            for e in enums[:30]:
+            for e in enums:
                 parts.append(f"  - `{e.get('name', '')}`")
 
         return "\n".join(parts)

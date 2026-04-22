@@ -127,7 +127,7 @@ def generate_run_report(results: list[dict]) -> dict:
                 "filename": r.get("filename", "unknown"),
                 "phase": r.get("phase", "unknown"),
                 "exit_code": r.get("exit_code", -1),
-                "error": (r.get("stderr", "") or r.get("stdout", ""))[:500],
+                "error": r.get("stderr", "") or r.get("stdout", ""),
             })
 
     report = {

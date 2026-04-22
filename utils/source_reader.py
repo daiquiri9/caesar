@@ -331,7 +331,7 @@ def _extract_enum(node, source: str) -> dict | None:
     return {
         "type": "enum",
         "name": name or "(anonymous)",
-        "values": values[:30],
+        "values": values,
         "line": node.start_point[0] + 1,
     }
 
@@ -410,7 +410,7 @@ def _parse_c_file_fallback(filepath: str) -> list[dict]:
             symbols.append({
                 "type": "macro",
                 "name": m.group(1),
-                "value": (m.group(3) or "").strip()[:100],
+                "value": (m.group(3) or "").strip(),
                 "line": content[:m.start()].count("\n") + 1,
             })
 
