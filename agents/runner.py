@@ -285,7 +285,7 @@ class RunnerAgent(BaseAgent):
                 "filename": f.get("filename", "unknown"),
                 "phase": f.get("phase", "unknown"),
                 "exit_code": f.get("exit_code", -1),
-                "error": (f.get("stderr", "") or f.get("stdout", ""))[:1000],
+                "error": f.get("stderr", "") or f.get("stdout", ""),
                 "type": "compile_error" if f.get("phase") == "compile" else "runtime_error",
                 "detail": self._summarize_error(f),
                 "suggestion": "请修复代码中的错误",
@@ -293,27 +293,23 @@ class RunnerAgent(BaseAgent):
         return formatted
 
     def _summarize_error(self, failure: dict) -> str:
-        """生成错误摘要（shell 测试只保留 FAIL 行，避免 PASS 行占满截断空间）"""
+        """生成错误摘要（提取关键报错行，过滤 PASS 噪音，但不截断）"""
         phase = failure.get("phase", "unknown")
         filename = failure.get("filename", "unknown")
         raw = failure.get("stderr", "") or failure.get("stdout", "")
 
         if phase != "compile":
-            # 无论是 .sh 还是 .c，运行阶段都优先提取关键报错行
+            # 运行阶段：过滤掉 PASS 行等噪音，只保留有诊断价值的行
             lines = raw.split("\n")
             important = [
                 ln for ln in lines
-                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===") or 
-                   "Assertion" in ln or "Segmentation fault" in ln or "Aborted" in ln
+                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===") or
+                   "Assertion" in ln or "Segmentation fault" in ln or "Aborted" in ln or
+                   "error:" in ln or "Error" in ln
             ]
-            if important:
-                error = "\n".join(important)[:1000]
-            else:
-                # 如果没有特殊标记，取最后 500 字符（运行结果总是在最后），而不是最前面的编译警告
-                error = raw[-500:] if len(raw) > 500 else raw
+            error = "\n".join(important) if important else raw
         else:
-            # 编译阶段，取最前面的错误原因
-            error = raw[:1000]
+            error = raw
 
         if phase == "compile":
             return f"编译失败 ({filename}): {error}"
