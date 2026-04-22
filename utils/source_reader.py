@@ -281,7 +281,7 @@ def _extract_variable(node, source: str) -> dict | None:
     return {
         "type": "variable",
         "name": text.split("=")[0].strip().split()[-1].rstrip(";").rstrip("*"),
-        "declaration": text[:500],
+        "declaration": text,
         "line": node.start_point[0] + 1,
     }
 
@@ -348,7 +348,7 @@ def _extract_typedef(node, source: str) -> dict | None:
     return {
         "type": "typedef",
         "name": name,
-        "declaration": text[:1000],
+        "declaration": text,
         "line": node.start_point[0] + 1,
     }
 
@@ -369,7 +369,7 @@ def _extract_macro(node, source: str) -> dict | None:
     return {
         "type": "macro",
         "name": name,
-        "value": value[:500],
+        "value": value,
         "line": node.start_point[0] + 1,
     }
 
