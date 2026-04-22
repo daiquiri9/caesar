@@ -148,3 +148,21 @@
 - **案例**：`4a6baa8` 清理 125 行死代码（`designer._generate_all` 58行 + `reviewer.run()` 67行）
 - **防范**：架构切换 commit 的 checklist — ① grep 旧函数名确认 0 调用 ② 旧函数标记 deprecated 或直接删除 ③ 如果旧函数部分分支仍存活，拆分为独立函数（如 `run()` → `fix()`）
 - **检视项**：2g（代码卫生 — DRY / 死代码）
+
+### BP-025: 修改被测项目源文件 — 工具侵入源码导致分析/覆盖率失真
+- **根因**：`docker_manager` 为避免头文件路径冲突，将容器内源码 `.h` 重命名为 `.h.bak`，该操作通过 Docker volume mount 穿透到宿主机，使 tree-sitter 扫描丢失被重命名的函数声明
+- **案例**：`fc18534` + `a185ff7` 接口数从 22 骤降到 8，触发 `.h.bak` 兜底 hack 的连锁问题
+- **防范**：被测项目 `workspace/<project>/` 下的文件**禁止任何写操作**（包括 rename/delete/overwrite）。头文件路径冲突改用编译参数（`-I`/`-idirafter`）解决，不改源文件
+- **检视项**：2k（读写边界 — 输入数据只读）
+
+### BP-026: 编译器不一致导致覆盖率工具链失效
+- **根因**：`rpmbuild -bc` 默认用 GCC 编译，产生 `.o`/`.a`；后续 `make CC=clang` 检测到构建产物已存在，跳过编译；Clang 的 `llvm-cov` 与 GCC 的 profiling 格式不兼容，导致覆盖率输出 0/0
+- **案例**：`3367d39` + `48769a8` 所有接口覆盖率显示 `0/0`，pipeline 误判"覆盖率已满足"
+- **防范**：① 容器内所有编译命令（`make`/`rpmbuild`/直接调用编译器）必须显式传 `CC=clang` ② 新增编译代码时自查：是否传了 `CC=clang`？是否有 `|| true` 兜底（Clang 可能不支持 GCC 专属 `-specs=` flag）？
+- **检视项**：2d（§10 Clang-only 规则）
+
+### BP-027: 子进程 PATH 继承缺失 — macOS 工具命令找不到
+- **根因**：Python 子进程（`subprocess.run`）继承的 PATH 是精简版系统 PATH（无 `/opt/homebrew/bin`），在 macOS 上 Homebrew 安装的 `docker`/`clang`/`shellcheck` 等工具无法被找到，抛 `FileNotFoundError`
+- **案例**：`fffeb88` + `6cb1b1f` Runner 在 macOS 上直接报 docker 命令找不到，pipeline 不可用
+- **防范**：① 在 `main.py` 入口用 `os.environ["PATH"] = "/opt/homebrew/bin:..." + os.environ["PATH"]` 补全 PATH ② 对外部命令优先用构建时解析的绝对路径常量（如 `_DOCKER = shutil.which("docker") or "docker"`），不依赖运行时 PATH
+- **检视项**：2d（外部依赖 — 工具可用性前置校验）
