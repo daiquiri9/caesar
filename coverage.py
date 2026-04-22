@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -198,8 +199,6 @@ def collect_cli_coverage(
             "coverage_summary": {...},  # 覆盖率汇总
         }
     """
-    import os
-
     sh_contents: list[str] = []
     for tf in test_files:
         if tf.get("type") != "sh":
