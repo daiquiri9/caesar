@@ -150,7 +150,7 @@ def render_template(template: str, **kwargs: str) -> str:
     """渲染 {{KEY}} 占位符模板，并检测残留未替换的占位符。
 
     用于 prompt 注入，代替手工多次 .replace()。
-    残留占位符会发出 WARNING 日志（可能是拼写错误或遗漏参数）。
+    残留占位符抛 ValueError（拼写错误或遗漏参数，开发期尽早暴露）。
 
     例:
         render_template("Hello {{NAME}}", NAME="World") → "Hello World"
@@ -160,7 +160,7 @@ def render_template(template: str, **kwargs: str) -> str:
         result = result.replace(f"{{{{{key}}}}}", str(value))
     leftover = re.findall(r'\{\{(\w+)\}\}', result)
     if leftover:
-        logger.warning(f"[Prompt] 未替换的占位符: {leftover}")
+        raise ValueError(f"[Prompt] render_template: 未替换的占位符 {leftover}")
     return result
 
 
