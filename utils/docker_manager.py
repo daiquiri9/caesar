@@ -630,11 +630,17 @@ yum-builddep -y "$SPEC" 2>/dev/null || true
 echo ">>> rpmbuild -bp ..."
 rpmbuild -bp --define '_topdir /root/rpmbuild' "$SPEC"
 
-# ── 9.5. rpmbuild -bc: [LLVM 预配置增强] 生成 config.h 等头文件 ──
-# 这步旨在进行 ./configure（不介意 GCC 是否编译通过部分代码），
-# 彻底解决直接使用 Clang 测试混编时的严重环境依赖缺失。
-echo ">>> rpmbuild -bc (补全生成的头文件) ..."
-rpmbuild -bc --short-circuit --nocheck --define '_topdir /root/rpmbuild' "$SPEC" || true
+# ── 9.5. rpmbuild -bc with Clang+coverage: configure 生成 config.h，同时尝试产出带仪测码的静态库 ──
+# CC=clang + -fprofile-instr-generate 两个目的：
+#   (a) 若编译成功 → .a 直接带仪测码，coverage 阶段 make 无需重编
+#   (b) 若某些 OE spec 包含 GCC 专属 -specs= 导致 clang 编译失败 → || true 兜底，
+#       ./configure 已经完成，config.h 存在，coverage 阶段从零 clang 编译
+echo ">>> rpmbuild -bc (CC=clang, coverage flags) ..."
+CC=clang CXX=clang++ \
+  CFLAGS='-fprofile-instr-generate -fcoverage-mapping -g -O0' \
+  CXXFLAGS='-fprofile-instr-generate -fcoverage-mapping -g -O0' \
+  rpmbuild -bc --short-circuit --nocheck --define '_topdir /root/rpmbuild' "$SPEC" || true
+
 
 # ── 10. 定位 BUILD 目录 ──
 BUILD_DIR=$(ls -d /root/rpmbuild/BUILD/*/ 2>/dev/null | head -1)
@@ -644,13 +650,7 @@ if [ -z "$BUILD_DIR" ]; then
 fi
 echo ">>> BUILD 目录: $BUILD_DIR"
 
-# ── 11. 清理 GCC 编译产物，保留 config.h ──
-# rpmbuild -bc 使用 gcc 编译，会留下 .o 和 .a。
-# 我们必须删掉它们，否则后续 coverage 阶段 `make CC=clang` 会因为文件已存在而跳过编译，导致无仪测码。
-echo ">>> 清理 GCC 编译产物以强制 Clang 重编..."
-find "$BUILD_DIR" -type f \( -name "*.o" -o -name "*.a" -o -name "*.la" -o -name "*.so*" \) -delete
-
-# ── 12. 复制到 /workspace 并写标记 ──
+# ── 11. 复制到 /workspace 并写标记 ──
 rm -rf "$DEST"
 cp -a "$BUILD_DIR" "$DEST"
 touch "$MARKER"
