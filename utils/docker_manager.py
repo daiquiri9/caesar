@@ -722,25 +722,30 @@ echo "OE_SOURCE_READY=$DEST"
             parts.append(
                 f"{_YUM_INSTALL_CMD} gettext-devel > /dev/null 2>&1"
             )
+            # 必须 clean + 重新 configure，否则 libtool 缓存的 gcc 导致链接阶段
+            # 不认 -fprofile-instr-generate（Clang 专属 flag），整个 make 失败
             parts.append(
                 f"(cd {proj_dir} && "
                 # autotools: 需要 configure 生成 config.h
                 f"(test -f configure || autoreconf -fi 2>&1 | tail -3 || "
                 f"bash autogen.sh 2>&1 | tail -3 || true) && "
                 f"test -f configure && "
-                f"(test -f Makefile || CC=clang CFLAGS='{cov_flags} -g -O0' "
-                f"./configure --quiet 2>&1 | tail -5) && "
-                f"make CC=clang CFLAGS='{cov_flags} -g -O0' -j$(nproc) 2>&1 | tail -3"
+                f"make clean > /dev/null 2>&1; "
+                f"CC=clang CFLAGS='{cov_flags} -g -O0' "
+                f"./configure --quiet 2>&1 | tail -5 && "
+                f"make CC=clang CFLAGS='{cov_flags} -g -O0' -j$(nproc) 2>&1 | tail -5"
                 f") && _COV_BUILD_OK=1 || "
                 f"echo '[Coverage] 项目构建失败' >&2"
             )
-            # 收集所有 .a 静态库（避免 .o 重复符号：libtool 生成 la-*.o 和 *.o 两份）
+            # 收集带仪测的库文件：优先 .a 静态库，
+            # libtool 项目可能只产 .so（在 .libs/ 下），也收集 .libs/*.o
             parts.append(
                 f"if [ $_COV_BUILD_OK -eq 1 ]; then "
-                f"_COV_OBJS=$(find {proj_dir} -name '*.a' "
+                f"_COV_OBJS=$(find {proj_dir} "
+                f"\\( -name '*.a' -o -path '*/.libs/*.o' \\) "
                 f"! -path '*/test/*' 2>/dev/null "
                 f"| tr '\\n' ' '); "
-                f"echo \"[Coverage] 收集到静态库: $_COV_OBJS\"; "
+                f"echo \"[Coverage] 收集到仪测对象: $_COV_OBJS\"; "
                 f"fi"
             )
 
