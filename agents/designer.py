@@ -675,100 +675,19 @@ assert_succ "output contains myvalue"
             else:
                 generic_issues.append(issue)
 
-        all_written = []
+        all_written: list[dict] = []
         all_written_lock = threading.Lock()
-
-        def fix_one_file(filename, issues):
-            """修复单个文件"""
-            logger.info(f"[Designer] 修复文件: {filename} ({len(issues)} 个问题)")
-            filepath = os.path.join(output_dir, filename)
-            existing = ""
-            if os.path.isfile(filepath):
-                with open(filepath, encoding="utf-8") as f:
-                    existing = f.read()
-
-            issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
-
-            header_hint = ""
-            hint = self._resolve_header_hint(catalog=catalog, filename=filename)
-            if hint:
-                header_hint = f"\n4.{hint}"
-
-            user_message = f"""请修复以下测试用例。项目名: {project_name}
-
-## 文件名
-{filename}
-
-## 问题
-{issues_text}
-
-## 现有代码
-```
-{existing}
-```
-
-## 要求
-1. 修复所有指出的问题
-2. 返回修复后的完整代码
-3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数{header_hint}
-
-返回 JSON:
-```json
-{{
-  "test_cases": [
-    {{
-      "id": "用例ID",
-      "category": "{'/'.join(TEST_CATEGORY_KEYS)}",
-      "interface": "接口名",
-      "description": "修改说明",
-      "code_type": "c 或 sh",
-      "text_content": "修复后的 md 内容（如有）",
-      "code_content": "修复后的完整代码"
-    }}
-  ]
-}}
-```
-"""
-            messages = [
-                {"role": "system", "content": self._code_prompt},
-                {"role": "user", "content": user_message},
-            ]
-
-            try:
-                result = self.llm.chat_json(messages)
-                # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
-                if isinstance(result, list):
-                    test_cases = result
-                else:
-                    test_cases = result.get("test_cases", [])
-                # 修复单个文件时只取第一个 test_case，多余的是 LLM 幻觉
-                # （LLM 常把 abn+fun 塞在一次返回里，导致畸形文件名）
-                if len(test_cases) > 1:
-                    logger.warning(
-                        f"[Designer] 修复 {filename} 时 LLM 返回 "
-                        f"{len(test_cases)} 个 test_case，只保留第 1 个"
-                    )
-                    test_cases = test_cases[:1]
-                # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
-                orig_iface = self._extract_interface_from_filename(filename)
-                orig_cat = self._extract_category_from_filename(filename)
-                for tc in test_cases:
-                    if orig_iface:
-                        tc["interface"] = orig_iface
-                    if orig_cat:
-                        tc["category"] = orig_cat
-                written = self._write_test_files(test_cases, output_dir)
-                with all_written_lock:
-                    all_written.extend(written)
-            except Exception as e:
-                logger.error(f"[Designer] 修复 {filename} 失败: {e}")
 
         # 并发修复文件
         if self.concurrency > 1 and len(files_to_fix) > 1:
             logger.info(f"[Designer] 并发修复 {len(files_to_fix)} 个文件，线程数: {self.concurrency}")
             with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
                 futures = {
-                    executor.submit(fix_one_file, fn, issues): fn
+                    executor.submit(
+                        self._fix_one_file,
+                        fn, issues, project_name, catalog, output_dir,
+                        all_written, all_written_lock,
+                    ): fn
                     for fn, issues in files_to_fix.items()
                 }
                 for future in as_completed(futures):
@@ -780,7 +699,10 @@ assert_succ "output contains myvalue"
         else:
             # 串行模式
             for filename, issues in files_to_fix.items():
-                fix_one_file(filename, issues)
+                self._fix_one_file(
+                    filename, issues, project_name, catalog, output_dir,
+                    all_written, all_written_lock,
+                )
 
         # 处理通用问题（无特定文件的反馈，如覆盖性 gap）
         if generic_issues and not files_to_fix:
@@ -817,6 +739,100 @@ assert_succ "output contains myvalue"
                 )
 
         return all_written
+
+    def _fix_one_file(
+        self,
+        filename: str,
+        issues: list[dict],
+        project_name: str,
+        catalog: InterfaceCatalog,
+        output_dir: str,
+        all_written: list[dict],
+        all_written_lock: threading.Lock,
+    ) -> None:
+        """修复单个文件（线程安全，可独立测试）"""
+        logger.info(f"[Designer] 修复文件: {filename} ({len(issues)} 个问题)")
+        filepath = os.path.join(output_dir, filename)
+        existing = ""
+        if os.path.isfile(filepath):
+            with open(filepath, encoding="utf-8") as f:
+                existing = f.read()
+
+        issues_text = json.dumps(issues, ensure_ascii=False, indent=2)
+
+        header_hint = ""
+        hint = self._resolve_header_hint(catalog=catalog, filename=filename)
+        if hint:
+            header_hint = f"\n4.{hint}"
+
+        user_message = f"""请修复以下测试用例。项目名: {project_name}
+
+## 文件名
+{filename}
+
+## 问题
+{issues_text}
+
+## 现有代码
+```
+{existing}
+```
+
+## 要求
+1. 修复所有指出的问题
+2. 返回修复后的完整代码
+3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数{header_hint}
+
+返回 JSON:
+```json
+{{
+  "test_cases": [
+    {{
+      "id": "用例ID",
+      "category": "{'/'.join(TEST_CATEGORY_KEYS)}",
+      "interface": "接口名",
+      "description": "修改说明",
+      "code_type": "c 或 sh",
+      "text_content": "修复后的 md 内容（如有）",
+      "code_content": "修复后的完整代码"
+    }}
+  ]
+}}
+```
+"""
+        messages = [
+            {"role": "system", "content": self._code_prompt},
+            {"role": "user", "content": user_message},
+        ]
+
+        try:
+            result = self.llm.chat_json(messages)
+            # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
+            if isinstance(result, list):
+                test_cases = result
+            else:
+                test_cases = result.get("test_cases", [])
+            # 修复单个文件时只取第一个 test_case，多余的是 LLM 幻觉
+            # （LLM 常把 abn+fun 塞在一次返回里，导致畸形文件名）
+            if len(test_cases) > 1:
+                logger.warning(
+                    f"[Designer] 修复 {filename} 时 LLM 返回 "
+                    f"{len(test_cases)} 个 test_case，只保留第 1 个"
+                )
+                test_cases = test_cases[:1]
+            # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
+            orig_iface = self._extract_interface_from_filename(filename)
+            orig_cat = self._extract_category_from_filename(filename)
+            for tc in test_cases:
+                if orig_iface:
+                    tc["interface"] = orig_iface
+                if orig_cat:
+                    tc["category"] = orig_cat
+            written = self._write_test_files(test_cases, output_dir)
+            with all_written_lock:
+                all_written.extend(written)
+        except Exception as e:
+            logger.error(f"[Designer] 修复 {filename} 失败: {e}")
 
     def _write_test_files(self, test_cases: list[dict], output_dir: str) -> list[dict]:
         """将测试用例写入文件（线程安全）
