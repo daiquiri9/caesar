@@ -541,6 +541,10 @@ class Orchestrator:
 
         logger.warning(f"{label}连续未修复，自动丢弃文件: {to_delete}")
         all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
+        
+        # 将根因及源码写入 unresolved_patterns.md（必须在删除文件前调用）
+        self._log_unresolved(to_delete, issues, label)
+
         for fname in to_delete:
             path = os.path.join(self.output_dir, fname)
             if os.path.exists(path):
@@ -548,16 +552,15 @@ class Orchestrator:
                     os.remove(path)
                 except OSError as e:
                     logger.debug(f"删除文件失败 {fname}: {e}")
+                    
         # 持久化状态，避免崩溃后断点续跑重新加载已删除文件 (R-3)
         self.state.save({"test_files": [tf["filename"] for tf in all_test_files]})
-        # 将根因写入 unresolved_patterns.md，供后续优化 prompt / auto_fixer
-        self._log_unresolved(to_delete, issues, label)
         return [iss for iss in issues if iss.get("file") not in to_delete]
 
     def _log_unresolved(
         self, deleted_files: set[str], issues: list[dict], label: str,
     ) -> None:
-        """将鸽巢删除的根因追加到 docs/unresolved_patterns.md。"""
+        """将鸽巢删除的根因及源码追加入 docs/unresolved_patterns.md。"""
         from datetime import datetime
         doc_path = os.path.join(os.path.dirname(__file__), "docs", "unresolved_patterns.md")
         os.makedirs(os.path.dirname(doc_path), exist_ok=True)
@@ -565,13 +568,32 @@ class Orchestrator:
         entries: list[str] = []
         for fname in sorted(deleted_files):
             related = [iss for iss in issues if iss.get("file") == fname]
+            
+            # 读取遗留源码（此时文件还未删除）
+            filepath = os.path.join(self.output_dir, fname)
+            code_snippet = ""
+            if os.path.exists(filepath):
+                try:
+                    with open(filepath, "r", encoding="utf-8") as f:
+                        code_snippet = f.read()
+                except Exception:
+                    pass
+
+            entries.append(f"#### `{fname}` — {label}")
             if not related:
                 # 文件已从 issues 中移除，从 tracker 中拿类型
-                entries.append(f"- `{fname}` — {label}（无详情）")
-                continue
-            for iss in related:
-                detail = iss.get("detail", iss.get("message", ""))
-                entries.append(f"- `{fname}` [{iss.get('type', '?')}] {detail}")
+                entries.append("- **错误**: (无详情)")
+            else:
+                for iss in related:
+                    detail = iss.get("detail") or iss.get("message") or iss.get("description") or ""
+                    entries.append(f"- **[{iss.get('type', '?')}]**: {detail}")
+                    
+            if code_snippet:
+                ext = fname.split(".")[-1]
+                entries.append(f"\n<details><summary>点击查看遗留源码</summary>\n")
+                entries.append(f"```{ext}\n{code_snippet}\n```\n</details>")
+            entries.append("\n---")
+            
         if not entries:
             return
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -702,8 +724,8 @@ class Orchestrator:
             first_line = desc.split("\n")[0][:200] if desc else ""
             logger.warning(f"  ├─ [{itype}] {fname}: {first_line}")
 
-    @staticmethod
     def _log_fix_exhausted(
+        self,
         iface_name: str, phase: str, remaining_issues: list[dict],
     ) -> None:
         """修复次数耗尽时的详细日志"""
@@ -722,6 +744,10 @@ class Orchestrator:
             )
             first_line = desc.split("\n")[0][:200] if desc else ""
             logger.error(f"  ├─ [{itype}] {fname}: {first_line}")
+            
+        unresolved_files = {issue.get("file") or issue.get("filename") for issue in remaining_issues if (issue.get("file") or issue.get("filename"))}
+        if unresolved_files:
+            self._log_unresolved(unresolved_files, remaining_issues, f"{phase}修复次数耗尽 ({iface_name})")
 
     def _fix_and_merge(
         self,
