@@ -644,7 +644,13 @@ if [ -z "$BUILD_DIR" ]; then
 fi
 echo ">>> BUILD 目录: $BUILD_DIR"
 
-# ── 11. 复制到 /workspace 并写标记 ──
+# ── 11. 清理 GCC 编译产物，保留 config.h ──
+# rpmbuild -bc 使用 gcc 编译，会留下 .o 和 .a。
+# 我们必须删掉它们，否则后续 coverage 阶段 `make CC=clang` 会因为文件已存在而跳过编译，导致无仪测码。
+echo ">>> 清理 GCC 编译产物以强制 Clang 重编..."
+find "$BUILD_DIR" -type f \( -name "*.o" -o -name "*.a" -o -name "*.la" -o -name "*.so*" \) -delete
+
+# ── 12. 复制到 /workspace 并写标记 ──
 rm -rf "$DEST"
 cp -a "$BUILD_DIR" "$DEST"
 touch "$MARKER"
