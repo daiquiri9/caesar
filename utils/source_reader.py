@@ -281,7 +281,7 @@ def _extract_variable(node, source: str) -> dict | None:
     return {
         "type": "variable",
         "name": text.split("=")[0].strip().split()[-1].rstrip(";").rstrip("*"),
-        "declaration": text[:200],
+        "declaration": text[:500],
         "line": node.start_point[0] + 1,
     }
 
@@ -308,7 +308,7 @@ def _extract_struct(node, source: str) -> dict | None:
     return {
         "type": "struct",
         "name": name,
-        "fields": fields[:20],  # 最多 20 个字段
+        "fields": fields,
         "line": node.start_point[0] + 1,
     }
 
@@ -369,7 +369,7 @@ def _extract_macro(node, source: str) -> dict | None:
     return {
         "type": "macro",
         "name": name,
-        "value": value[:100],
+        "value": value[:500],
         "line": node.start_point[0] + 1,
     }
 

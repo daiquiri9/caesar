@@ -308,18 +308,14 @@ def _find_related_types(param_types: list[str], structural: dict) -> list[str]:
         name = enum.get("name", "")
         if name in type_set:
             values = enum.get("values", [])
-            vals_str = ", ".join(values[:10])
-            if len(values) > 10:
-                vals_str += ", ..."
+            vals_str = ", ".join(values)
             results.append(f"enum {name} {{ {vals_str} }}")
 
     for st in structural.get("structs", []):
         name = st.get("name", "")
         if name in type_set:
             fields = st.get("fields", [])
-            fields_str = "; ".join(fields[:8])
-            if len(fields) > 8:
-                fields_str += "; ..."
+            fields_str = "; ".join(fields)
             results.append(f"struct {name} {{ {fields_str} }}")
 
     return results
