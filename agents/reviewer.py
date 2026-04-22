@@ -521,18 +521,44 @@ class ReviewerAgent(BaseAgent):
         all_issues: list[dict] = []
         lock = threading.Lock()
 
-        def review_group(filenames: list[str]) -> None:
-            """审查一组文件（同接口的 fun+abn）"""
-            # 拼接同接口测试代码
-            sections = []
-            for name in filenames:
-                lang = "c" if name.endswith(".c") else "bash"
-                sections.append(f"### {name}\n```{lang}\n{code_files[name]}\n```")
+        # 并发审查，每组一个 LLM 调用
+        batch_groups = list(groups.values())
+        logger.info(
+            f"[Reviewer] LLM 审查 {len(code_files)} 个文件，"
+            f"{len(batch_groups)} 组（按接口配对）"
+        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = {
+                executor.submit(self._review_group, fnames, code_files, all_issues, lock): fnames
+                for fnames in batch_groups
+            }
+            for future in as_completed(futures):
+                fnames = futures[future]
+                try:
+                    future.result()
+                except Exception as e:
+                    logger.warning(f"[Reviewer] {fnames} 审查异常: {e}")
 
-            code_block = "\n\n".join(sections)
-            group_desc = " + ".join(filenames)
+        return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 
-            user_message = f"""审查以下测试代码，**只报告 100% 确定的缺陷**。
+    def _review_group(
+        self,
+        filenames: list[str],
+        code_files: dict[str, str],
+        all_issues: list[dict],
+        lock: threading.Lock,
+    ) -> None:
+        """审查一组文件（同接口的 fun+abn），线程安全，可独立测试。"""
+        # 拼接同接口测试代码
+        sections = []
+        for name in filenames:
+            lang = "c" if name.endswith(".c") else "bash"
+            sections.append(f"### {name}\n```{lang}\n{code_files[name]}\n```")
+
+        code_block = "\n\n".join(sections)
+        group_desc = " + ".join(filenames)
+
+        user_message = f"""审查以下测试代码，**只报告 100% 确定的缺陷**。
 
 已由静态检查覆盖，**禁止重复报告**：
 - 语法错误、反模式、框架误用、断言缺失、目标 API 未调用
@@ -553,66 +579,46 @@ class ReviewerAgent(BaseAgent):
 
 {code_block}
 """
-            try:
-                result = self.llm.chat_json([
-                    {"role": "system", "content": self._code_prompt},
-                    {"role": "user", "content": user_message},
-                ])
-                issues = []
-                if isinstance(result, list):
-                    issues = [i for i in result if isinstance(i, dict)]
-                elif isinstance(result, dict):
-                    issues = [i for i in result.get("issues", []) if isinstance(i, dict)]
-                # 过滤空壳 issue：必须有 file + detail，否则 Designer 无法定位修复
-                issues = [
-                    i for i in issues
-                    if i.get("file") or i.get("detail")
-                ]
-                # A-2: type 白名单 — 只接受可映射到确定性缺陷的 issue 类型
-                # 防止 LLM 返回 "suggestion"/"improvement" 等推测性意见触发修复循环
-                before_filter = len(issues)
-                issues = [
-                    i for i in issues
-                    if i.get("type", "") in LLM_ISSUE_TYPE_WHITELIST
-                ]
-                skipped = before_filter - len(issues)
-                if skipped:
-                    logger.info(
-                        f"[Reviewer] 过滤 {skipped} 个非白名单 type 的 LLM issue"
-                    )
-                # 补全 file 字段 + 打印摘要（单次遍历）
-                for i in issues:
-                    if not i.get("file") and len(filenames) == 1:
-                        i["file"] = filenames[0]
-                    logger.info(
-                        f"[Reviewer] LLM 发现: {i.get('file', '?')} → {i.get('detail', '?')}"
-                    )
-                if issues:
-                    with lock:
-                        all_issues.extend(issues)
-            except Exception as e:
-                logger.warning(f"[Reviewer] LLM 审查 {group_desc} 失败: {e}")
+        try:
+            result = self.llm.chat_json([
+                {"role": "system", "content": self._code_prompt},
+                {"role": "user", "content": user_message},
+            ])
+            issues = []
+            if isinstance(result, list):
+                issues = [i for i in result if isinstance(i, dict)]
+            elif isinstance(result, dict):
+                issues = [i for i in result.get("issues", []) if isinstance(i, dict)]
+            # 过滤空壳 issue：必须有 file + detail，否则 Designer 无法定位修复
+            issues = [
+                i for i in issues
+                if i.get("file") or i.get("detail")
+            ]
+            # A-2: type 白名单 — 只接受可映射到确定性缺陷的 issue 类型
+            # 防止 LLM 返回 "suggestion"/"improvement" 等推测性意见触发修复循环
+            before_filter = len(issues)
+            issues = [
+                i for i in issues
+                if i.get("type", "") in LLM_ISSUE_TYPE_WHITELIST
+            ]
+            skipped = before_filter - len(issues)
+            if skipped:
+                logger.info(
+                    f"[Reviewer] 过滤 {skipped} 个非白名单 type 的 LLM issue"
+                )
+            # 补全 file 字段 + 打印摘要（单次遍历）
+            for i in issues:
+                if not i.get("file") and len(filenames) == 1:
+                    i["file"] = filenames[0]
+                logger.info(
+                    f"[Reviewer] LLM 发现: {i.get('file', '?')} → {i.get('detail', '?')}"
+                )
+            if issues:
+                with lock:
+                    all_issues.extend(issues)
+        except Exception as e:
+            logger.warning(f"[Reviewer] LLM 审查 {group_desc} 失败: {e}")
 
-        # 并发审查，每组一个 LLM 调用
-        batch_groups = list(groups.values())
-        logger.info(
-            f"[Reviewer] LLM 审查 {len(code_files)} 个文件，"
-            f"{len(batch_groups)} 组（按接口配对）"
-        )
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = {
-                executor.submit(review_group, fnames): fnames
-                for fnames in batch_groups
-            }
-            for future in as_completed(futures):
-                fnames = futures[future]
-                try:
-                    future.result()
-                except Exception as e:
-                    logger.warning(f"[Reviewer] {fnames} 审查异常: {e}")
-
-
-        return {"status": "pass" if not all_issues else "fail", "issues": all_issues}
 
     def _list_test_files(self, test_dir: str) -> list[str]:
         """列出测试目录中的所有测试文件"""
