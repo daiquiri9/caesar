@@ -771,7 +771,7 @@ echo "OE_SOURCE_READY=$DEST"
                         f"clang {cov_flags} -o {basename} {filename} "
                         f"${cov_obj_var} "
                         f"{include_flags} "
-                        f"-Wall -Wno-error -lpthread {link_flags}"
+                        f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags}"
                     )
                     parts.append(
                         f"if [ $_COV_BUILD_OK -eq 1 ]; then "
@@ -794,7 +794,7 @@ echo "OE_SOURCE_READY=$DEST"
                     std_compile = (
                         f"clang -o {basename} {filename} "
                         f"{include_flags} "
-                        f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
+                        f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags} $_DYN_LIBS"
                     )
                     parts.append(
                         f"({std_compile} 2>&1 && "
@@ -807,7 +807,7 @@ echo "OE_SOURCE_READY=$DEST"
                     compile_cmd = (
                         f"clang -o {basename} {filename} "
                         f"{include_flags} "
-                        f"-Wall -Wno-error -lpthread {link_flags} $_DYN_LIBS"
+                        f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags} $_DYN_LIBS"
                     )
                     parts.append(
                         f"({compile_cmd} 2>&1 || "
