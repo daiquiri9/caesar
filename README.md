@@ -104,67 +104,7 @@ python main.py --project ./workspace/your_project
 
 ## 核心流程
 
-```mermaid
-flowchart TD
-    subgraph "阶段 1: 分析"
-        A1["tree-sitter 结构化解析"]
-        A2["LLM 提取 API 接口"]
-        A3["detect_cli_tools — 找 main()"]
-        A4["提取 getopt/long_options 片段"]
-        A5["LLM 提取 CLI 接口"]
-        A6["合并接口列表<br/>CLI 在前 · API 在后"]
-
-        A1 --> A2
-        A1 --> A3 --> A4 --> A5
-        A2 --> A6
-        A5 --> A6
-    end
-
-    subgraph "阶段 2: 逐接口闭环"
-        B1["Designer 生成<br/>.c（API）或 .sh（CLI）"]
-        B2["AutoFix 规则修复"]
-        B3["Reviewer<br/>确定性检查 + LLM 审查"]
-        B4{"通过?"}
-        B5["Runner<br/>Docker 编译/执行"]
-        B6{"通过?"}
-        B7["✅ 完成"]
-        B8["Designer 修复<br/>≤ 3 轮"]
-
-        A6 --> B1 --> B2 --> B3 --> B4
-        B4 -- "PASS" --> B5
-        B4 -- "FAIL" --> B8
-        B5 --> B6
-        B6 -- "PASS" --> B7
-        B6 -- "FAIL" --> B8
-        B8 --> B2
-    end
-```
-
-### 各阶段详述
-
-**1. Analyzer（一次性）**
-
-- tree-sitter 提取函数/结构体/宏 → LLM 语义分析 → `interfaces.json`
-- 自动检测 CLI 工具（含 `main()` 的 .c 文件），从 `getopt`/`long_options` 提取选项定义
-- 扫描项目自带测试覆盖（纯静态分析，0 LLM 调用），已覆盖接口跳过生成
-
-**2. Designer（逐接口 × 逐类型 fun/abn）**
-
-- 两阶段生成：先文本测试设计方案（`.md`），再可执行代码（`.c`/`.sh`）
-- 精准上下文注入：目标 API 的签名、实现、调用示例、构造/析构器、类型定义
-- Skill 指南：按类型加载 `skills/{type}/guide.md`
-
-**3. Reviewer（确定性优先 + LLM 兜底）**
-
-- 覆盖性检查：按接口名匹配文件名
-- 静态检查：`bash -n` + ShellCheck + C 反模式检测 + 目标 API 调用检查 + 断言充分性
-- LLM 代码逻辑审查（分批，确定性检查已拦截则跳过 LLM 节省 token）
-
-**4. Runner（Docker 容器执行）**
-
-- 自动推导 `-I`/`-l` 编译参数，安装依赖包
-- C：clang 编译 → clang-tidy 自动修复 → 执行
-- Shell：`bash file.sh` 直接执行
+详见 [docs/pipeline.md](docs/pipeline.md)（流程图 + 数据契约矩阵）。
 
 ### API vs CLI 差异
 
