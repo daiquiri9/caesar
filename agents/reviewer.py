@@ -70,8 +70,9 @@ class ReviewerAgent(BaseAgent):
         # 只处理该接口的文件
         target = set()
         for f in os.listdir(test_dir):
-            if f.startswith(f"test_{safe_name}_") and f.endswith((".c", ".sh", ".md")):
-                target.add(f)
+            if f.endswith((".c", ".sh", ".md")):
+                if self._extract_interface_from_filename(f) == safe_name:
+                    target.add(f)
 
         logger.info(f"[Reviewer] 审查接口 {interface_name} ({len(target)} 个文件)")
 
