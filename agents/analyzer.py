@@ -43,7 +43,6 @@ class AnalyzerAgent(BaseAgent):
         interfaces = self._structural_to_interfaces(structural)
         catalog = InterfaceCatalog(
             project=project_name,
-            description=f"{project_name} 公开 API",
             interfaces=interfaces,
         )
 

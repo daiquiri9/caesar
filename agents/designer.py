@@ -766,6 +766,15 @@ assert_succ "output contains myvalue"
         if hint:
             header_hint = f"\n4.{hint}"
 
+        # 注入精准上下文（函数签名、实现体、结构体定义、调用示例）
+        ctx_block = ""
+        iface_name = self._extract_interface_from_filename(filename)
+        if iface_name and self._structural and self._project_path:
+            ctx = build_interface_context(iface_name, self._structural, self._project_path)
+            ctx_text = format_context_for_prompt(ctx)
+            if ctx_text:
+                ctx_block = f"\n{ctx_text}\n"
+
         user_message = f"""请修复以下测试用例。项目名: {project_name}
 
 ## 文件名
@@ -778,7 +787,7 @@ assert_succ "output contains myvalue"
 ```
 {existing}
 ```
-
+{ctx_block}
 ## 要求
 1. 修复所有指出的问题
 2. 返回修复后的完整代码
