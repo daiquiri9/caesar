@@ -179,3 +179,27 @@ git merge gemini --no-ff
 1. `git reset --hard HEAD~1`
 2. `git merge <branch>`（不加 `--no-ff`）
 3. `git push --force-with-lease origin <branch>`
+
+---
+
+## 10. 容器内编译器约束 ⛔
+
+**所有容器内编译必须用 Clang，禁止使用 GCC。**
+
+| 场景 | 正确 | 禁止 |
+|------|------|------|
+| 测试文件编译 | `clang -o xxx xxx.c` | `gcc -o xxx xxx.c` |
+| 覆盖率仪测编译 | `CC=clang CFLAGS='-fprofile-instr-generate...'` | `CC=gcc` |
+| rpmbuild 预配置 | `CC=clang rpmbuild -bc ...` | `rpmbuild -bc`（默认用 gcc） |
+| 项目源码编译（coverage） | `make CC=clang CFLAGS='-fprofile-instr-generate...'` | `make`（默认 gcc） |
+
+### 根因
+
+- `llvm-cov` / `llvm-profdata` 工具链只与 Clang 生成的仪测码兼容，GCC 的 `-fprofile-arcs` 格式不同
+- GCC 编译的 `.o`/`.a` 不含 LLVM profiling metadata，即使运行后也不会生成 `.profraw`，导致覆盖率显示 0/0
+
+### 自查
+
+新增任何调用 `make`/`rpmbuild`/编译命令的代码时，先确认：
+- 是否显式传了 `CC=clang`？
+- 是否有 `|| true` 兜底（Clang 可能不支持 spec 文件的 GCC 专属 flag）？
