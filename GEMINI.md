@@ -203,3 +203,30 @@ git merge gemini --no-ff
 新增任何调用 `make`/`rpmbuild`/编译命令的代码时，先确认：
 - 是否显式传了 `CC=clang`？
 - 是否有 `|| true` 兜底（Clang 可能不支持 spec 文件的 GCC 专属 flag）？
+
+---
+
+## 11. 禁止截断非日志内容 ⛔
+
+**禁止对送往 LLM prompt 或存入数据结构的内容做字符/条目截断。**
+
+只有以下场景才允许截断：
+- `logger.info/warning/error(...)` 日志输出
+- 终端/UI 展示用的摘要文本
+- 错误诊断信息（stderr 片段等）
+
+**禁止截断的场景**：
+- 从 AST 节点（tree-sitter）提取的 typedef / struct / macro / variable 原文
+- 注入 LLM prompt 的上下文片段（函数实现、类型定义、调用示例）
+- 写入 JSON 状态文件（`structural_analysis.json` 等）的字段值
+
+### 根因
+
+`attr_multiop_t` 结构体的成员变量因 `text[:200]` 被截断，LLM 看不到字段定义，
+连续三轮编造 `am_valptr`/`am_value`/`am_attrlength` 等不存在的成员（`898b23c`/`b341f2a`）。
+
+### 自查
+
+新增任何对字符串/列表做 `[:N]` 截断的代码时，先确认：
+- 这段内容是否会送到 LLM prompt 或存入数据结构？如果是，**禁止截断**。
+- 仅用于终端日志输出？才允许截断。
