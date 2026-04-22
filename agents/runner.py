@@ -293,28 +293,15 @@ class RunnerAgent(BaseAgent):
         return formatted
 
     def _summarize_error(self, failure: dict) -> str:
-        """生成错误摘要（提取关键报错行，过滤 PASS 噪音，但不截断）"""
+        """生成错误摘要（完整传递，不截断不过滤）"""
         phase = failure.get("phase", "unknown")
         filename = failure.get("filename", "unknown")
         raw = failure.get("stderr", "") or failure.get("stdout", "")
 
-        if phase != "compile":
-            # 运行阶段：过滤掉 PASS 行等噪音，只保留有诊断价值的行
-            lines = raw.split("\n")
-            important = [
-                ln for ln in lines
-                if ln.startswith("FAIL:") or "通过" in ln or ln.startswith("===") or
-                   "Assertion" in ln or "Segmentation fault" in ln or "Aborted" in ln or
-                   "error:" in ln or "Error" in ln
-            ]
-            error = "\n".join(important) if important else raw
-        else:
-            error = raw
-
         if phase == "compile":
-            return f"编译失败 ({filename}): {error}"
+            return f"编译失败 ({filename}): {raw}"
         else:
-            return f"执行失败 ({filename}, exit={failure.get('exit_code', -1)}): {error}"
+            return f"执行失败 ({filename}, exit={failure.get('exit_code', -1)}): {raw}"
 
     def rebuild_image(self):
         """强制重新构建镜像（例如依赖变化后）"""
