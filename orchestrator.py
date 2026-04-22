@@ -145,6 +145,23 @@ class Orchestrator:
 
         # 尝试恢复状态
         state = self.state.load()
+
+        # === 阶段 0: 准备源码（仅 coverage 模式）===
+        # 覆盖率编译需要 rpmbuild 打补丁后的源码在容器内 /workspace/<pkg>/
+        # prepare_oe_source 是幂等的：已有 .caesar_oe_ready 标记则直接跳过
+        if self.coverage_enabled:
+            workspace_dir = os.path.dirname(self.output_dir)
+            try:
+                logger.info(f"[OE-Source] 准备 {self.project_name} 的源码（覆盖率模式）...")
+                host_path = self.runner.docker.prepare_oe_source(
+                    self.project_name, workspace_dir,
+                )
+                logger.info(f"[OE-Source] 源码就绪: {host_path}")
+            except Exception as e:
+                logger.warning(
+                    f"[OE-Source] 源码准备失败，覆盖率编译将回退到标准模式: {e}"
+                )
+
         catalog = self._run_analyzer(state)
         if catalog is None:
             return False
