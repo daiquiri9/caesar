@@ -348,7 +348,7 @@ def _extract_typedef(node, source: str) -> dict | None:
     return {
         "type": "typedef",
         "name": name,
-        "declaration": text[:200],
+        "declaration": text[:1000],
         "line": node.start_point[0] + 1,
     }
 

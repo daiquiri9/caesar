@@ -300,7 +300,7 @@ def _find_related_types(param_types: list[str], structural: dict) -> list[str]:
     for td in structural.get("typedefs", []):
         name = td.get("name", "")
         if name in type_set:
-            definition = td.get("definition", td.get("original", ""))
+            definition = td.get("declaration", td.get("definition", ""))
             if definition:
                 results.append(definition)
 
