@@ -627,6 +627,137 @@ def extract_cli_source_context(project_path: str, tool: dict) -> str:
     return "\n".join(parts)
 
 
+def parse_cli_options(project_path: str, tool: dict) -> dict | None:
+    """从 CLI 工具源码直接解析 getopt 选项（纯 regex，零 LLM 调用）
+
+    解析三种模式：
+    1. getopt("s:V:g:r:lqLRS") — 短选项字符串
+    2. struct option long_options[] = {{"name", 1, 0, 'n'}, ...} — 长选项数组
+    3. CMD_LINE_OPTIONS / CMD_LINE_SPEC 宏 — 间接引用
+
+    Args:
+        project_path: 项目根目录
+        tool: detect_cli_tools 返回的单个工具 dict
+
+    Returns:
+        解析出的 CLI 接口 dict，格式与 InterfaceInfo 兼容；失败返回 None
+    """
+    filepath = os.path.join(project_path, tool["source"])
+    try:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except OSError:
+        return None
+
+    options: list[dict] = []
+    seen_flags: set[str] = set()
+
+    # --- 1. 解析 long_options 结构体数组 ---
+    # 格式: {"name", has_arg, flag_ptr, val}
+    long_re = re.compile(
+        r'\{\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*\w+\s*,\s*'
+        r"(?:'([^']*)'|(\d+|CHAR_MAX\s*\+\s*\d+))\s*\}",
+    )
+    for m in long_re.finditer(content):
+        long_name = m.group(1)
+        has_arg = int(m.group(2))  # 0=no_argument, 1=required, 2=optional
+        short_char = m.group(3) or ""  # 可能是字符，也可能是数字常量
+        if long_name in ("NULL", "0"):
+            continue
+        flag = f"-{short_char}" if short_char and len(short_char) == 1 else ""
+        opt = {
+            "flag": flag,
+            "long": f"--{long_name}",
+            "has_arg": has_arg > 0,
+            "desc": "",
+        }
+        options.append(opt)
+        if flag:
+            seen_flags.add(short_char)
+        seen_flags.add(long_name)
+
+    # --- 2. 解析 getopt 短选项字符串 ---
+    # 匹配 getopt(argc, argv, "s:V:g:...") 或 CMD_LINE_OPTIONS 宏
+    short_str = ""
+
+    # 先查宏定义
+    macro_m = re.search(r'#define\s+CMD_LINE_OPTIONS\s+"([^"]+)"', content)
+    if macro_m:
+        short_str = macro_m.group(1)
+    else:
+        # 直接在 getopt 调用中查找
+        getopt_m = re.search(r'getopt\s*\(\s*\w+\s*,\s*\w+\s*,\s*"([^"]+)"', content)
+        if getopt_m:
+            short_str = getopt_m.group(1)
+
+    if short_str:
+        i = 0
+        while i < len(short_str):
+            ch = short_str[i]
+            if not ch.isalpha():
+                i += 1
+                continue
+            has_arg = False
+            if i + 1 < len(short_str) and short_str[i + 1] == ":":
+                has_arg = True
+                i += 1  # 跳过 ':'
+                if i + 1 < len(short_str) and short_str[i + 1] == ":":
+                    i += 1  # 跳过 '::' (optional arg)
+            # 只添加长选项中没出现过的短选项
+            if ch not in seen_flags:
+                options.append({
+                    "flag": f"-{ch}",
+                    "long": "",
+                    "has_arg": has_arg,
+                    "desc": "",
+                })
+            i += 1
+
+    # --- 3. 从 usage/help 文本提取选项描述 ---
+    # 匹配 printf/fprintf 中的 "  -x, --long  描述" 模式
+    usage_re = re.compile(
+        r'(?:printf|fprintf|puts)\s*\([^"]*"'  # 函数调用开头
+        r'[^"]*'                                 # 前导文本
+        r'(-\w(?:,?\s*--[\w-]+)?)'               # 选项 flag
+        r'\s+([^"\\]+)'                           # 描述文本
+        r'"',
+    )
+    desc_map: dict[str, str] = {}
+    for m in usage_re.finditer(content):
+        flag_text = m.group(1).strip()
+        desc_text = m.group(2).strip().rstrip("\\n")
+        # 解析出 flag 名
+        parts = re.split(r'[,\s]+', flag_text)
+        for p in parts:
+            p = p.strip()
+            if p.startswith("--"):
+                desc_map[p] = desc_text
+            elif p.startswith("-") and len(p) == 2:
+                desc_map[p] = desc_text
+
+    # 给 options 补充描述
+    for opt in options:
+        if not opt["desc"]:
+            opt["desc"] = desc_map.get(opt["long"], desc_map.get(opt["flag"], ""))
+
+    if not options:
+        return None
+
+    # 提取 usage 摘要
+    usage = ""
+    spec_m = re.search(r'#define\s+CMD_LINE_SPEC\d?\s+"([^"]+)"', content)
+    if spec_m:
+        usage = f"{tool['name']} {spec_m.group(1)}"
+
+    return {
+        "name": tool["name"],
+        "command": tool["name"],
+        "description": f"CLI tool: {tool['name']}",
+        "usage": usage,
+        "options": options,
+    }
+
+
 def _merge_ranges(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """合并重叠或相邻的行号区间"""
     if not ranges:
