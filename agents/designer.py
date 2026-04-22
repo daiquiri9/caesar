@@ -230,6 +230,7 @@ class DesignerAgent(BaseAgent):
             self._sup_text_prompt,
             IFACE_NAME=iface_name,
             SAFE_NAME=safe_name,
+            CATEGORY=TEST_CATEGORY_KEYS[0],
             EXISTING_FILES=existing_files_text,
             COVERAGE_SUMMARY=summary_text,
             COVERAGE_GAPS=gaps_text.strip(),
