@@ -577,11 +577,12 @@ class DesignerAgent(BaseAgent):
 
 ## 代码规范
 """
-        # 注入跨轮次知识（已知问题，top-5 避免 prompt 膨胀）
-        api_knowledge = query_knowledge(self._knowledge, api=iface_name)[:5]
+        # 注入跨轮次知识（已知问题）
+        api_knowledge = query_knowledge(self._knowledge, api=iface_name)
         if api_knowledge:
             lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
             user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
+            logger.info(f"[Designer] 注入 {len(api_knowledge)} 条已知问题到生成 prompt")
 
         header_hint = ""
         hint = self._resolve_header_hint(interface=interface)
@@ -774,10 +775,11 @@ assert_succ "output contains myvalue"
         # 注入跨轮次知识（修复阶段也需要知道已知陷阱）
         knowledge_block = ""
         if iface_name and self._knowledge:
-            api_knowledge = query_knowledge(self._knowledge, api=iface_name)[:5]
+            api_knowledge = query_knowledge(self._knowledge, api=iface_name)
             if api_knowledge:
                 lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
                 knowledge_block = f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n"
+                logger.info(f"[Designer] 注入 {len(api_knowledge)} 条已知问题到修复 prompt")
 
         user_message = f"""请修复以下测试用例。项目名: {project_name}
 
