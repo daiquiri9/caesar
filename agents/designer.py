@@ -162,7 +162,15 @@ class DesignerAgent(BaseAgent):
         ext = "sh" if iface.type == INTERFACE_TYPE_CLI else "c"
         for tc in supplement_cases:
             tc.setdefault("interface", iface_name)
-            tc.setdefault("code_content", tc.pop("code", ""))
+            # LLM 可能把代码放在不同的 key 里，按优先级尝试
+            if not tc.get("code_content"):
+                for key in ("code", "answer", "script", "content"):
+                    val = tc.pop(key, "")
+                    if val:
+                        tc["code_content"] = val
+                        break
+                else:
+                    tc.setdefault("code_content", "")
             tc.setdefault("code_type", ext)
             tc.setdefault("category", "abn")
             if not tc.get("text_content"):
