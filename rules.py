@@ -112,6 +112,16 @@ FIX_RULES: list[FixRule] = [
             (r'^(?!#include\b)("[\w./_-]+\.h")\s*$', r'#include \1'),
         ],
     ),
+    FixRule(
+        id="shellcheck-sc2140",
+        wrong='grep -q "user.comment="hello world""',
+        right="grep -q 'user.comment=\"hello world\"'",
+        reason="Bash 脚本中严禁嵌套未转义的双引号（触发 SC2140 报错），带有双引号的精确匹配应当用单引号包围外层",
+        auto_fix=[
+            # 捕获 "key="val"" 并替换为 'key="val"'
+            (r'"([\w.-]+?)="([^"\n]+?)""', r"'\1=" + '"' + r"\2" + '"' + r"'"),
+        ],
+    ),
 ]
 
 

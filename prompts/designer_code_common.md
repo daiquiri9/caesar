@@ -109,3 +109,8 @@ int main(void) {
 ### 7. Common error patterns (FORBIDDEN — these waste pipeline cycles)
 
 {{FIX_RULES}}
+
+### 8. Shell Script Quoting (CRITICAL for .sh files)
+- **NEVER nest double quotes unescaped**: `grep -q "key="value""` will trigger `shellcheck SC2140` and fail.
+- **ALWAYS use single quotes for grep patterns containing double quotes**: `grep -q 'key="value"'`
+- **ALWAYS quote variables**: use `"$output"` instead of `$output` to prevent word splitting bugs.
