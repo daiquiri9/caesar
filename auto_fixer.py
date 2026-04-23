@@ -322,6 +322,22 @@ def fix_sh_file(content: str) -> str:
     # test_fail "msg" → _fail "msg"（lib_test.sh 内部函数）
     content = re.sub(r'\btest_fail\b', '_fail', content)
 
+    # SC2155: local var=$(cmd) → local var\nvar=$(cmd)
+    content = re.sub(
+        r'^(\s*)local\s+(\w+)=(\$\(.+\))\s*$',
+        r'\1local \2\n\1\2=\3',
+        content,
+        flags=re.MULTILINE,
+    )
+
+    # SC2164: cd xxx → cd xxx || exit 1（排除已有 || 的行）
+    content = re.sub(
+        r'^(\s*cd\s+[^|\n]+)$',
+        r'\1 || exit 1',
+        content,
+        flags=re.MULTILINE,
+    )
+
     # 确保 source lib_test.sh 存在且路径正确
     if 'lib_test.sh' not in content:
         # 文件完全没有引入测试库，在 shebang 后插入

@@ -122,6 +122,26 @@ FIX_RULES: list[FixRule] = [
             (r'"([\w.-]+?)="([^"\n]+?)""', r"'\1=" + '"' + r"\2" + '"' + r"'"),
         ],
     ),
+    FixRule(
+        id="shellcheck-sc2155",
+        wrong='local output=$(some_command)',
+        right='local output\noutput=$(some_command)',
+        reason="local 与赋值合并会屏蔽命令返回值（SC2155），必须分开声明和赋值",
+        auto_fix=[
+            # local var=$(cmd) → local var\n + 原缩进 + var=$(cmd)
+            (r'^(\s*)local\s+(\w+)=(\$\(.+\))\s*$', r'\1local \2\n\1\2=\3'),
+        ],
+    ),
+    FixRule(
+        id="shellcheck-sc2164",
+        wrong='cd "$dir"',
+        right='cd "$dir" || exit 1',
+        reason="cd 可能失败（SC2164），必须加 || exit 1 防止后续命令在错误目录执行",
+        auto_fix=[
+            # cd xxx → cd xxx || exit 1（排除已有 || 的行）
+            (r'^(\s*cd\s+[^|\n]+)$', r'\1 || exit 1'),
+        ],
+    ),
 ]
 
 
