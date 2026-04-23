@@ -247,7 +247,8 @@ class DesignerAgent(BaseAgent):
             {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
             {"role": "user", "content": user_message},
         ]
-        return self.llm.chat(messages)
+        content, _ = self.llm.chat(messages)
+        return content
 
     def _supplement_code(
         self,
