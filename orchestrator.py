@@ -352,13 +352,23 @@ class Orchestrator:
             return True, run_result, [], set()
 
         failures = run_result.get("failures", [])
-        logger.warning(
-            f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
-        )
         self._accumulate_knowledge(failures, "runner_final", final_round)
 
-        failed_interfaces = self._map_failures_to_interfaces(
+        failed_interfaces, untestable_failures = self._map_failures_to_interfaces(
             failures, catalog.interfaces
+        )
+
+        if untestable_failures:
+            failures = [f for f in failures if f not in untestable_failures]
+            run_result["failures"] = failures
+            run_result["failed"] = len(failures)
+            run_result["total"] -= len(untestable_failures)
+
+        if not failures:
+            return True, run_result, [], set()
+
+        logger.warning(
+            f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
         )
         return False, run_result, failures, failed_interfaces
 
@@ -407,7 +417,7 @@ class Orchestrator:
 
     def _map_failures_to_interfaces(
         self, failures: list[dict], interface_list: list[InterfaceInfo]
-    ) -> set[str]:
+    ) -> tuple[set[str], list[dict]]:
         """从失败的测试文件名反推接口名
 
         文件名格式: test_{sanitize_name}_{category}.NNN.c
@@ -438,6 +448,7 @@ class Orchestrator:
         # 说明函数在环境中不存在，标记为不可测，不重进修复循环
         undef_re = re.compile(r"undefined reference to [`'](\w+)'")
         failed_ifaces: set[str] = set()
+        untestable_failures: list[dict] = []
         for iname, flist in iface_failures.items():
             all_undef = True
             for f in flist:
@@ -451,10 +462,11 @@ class Orchestrator:
                     f"接口 {iname} 的所有失败均为 undefined reference，"
                     f"函数在环境中不存在，标记为不可测"
                 )
+                untestable_failures.extend(flist)
             else:
                 failed_ifaces.add(iname)
 
-        return failed_ifaces
+        return failed_ifaces, untestable_failures
 
     def _process_one_interface(
         self,
