@@ -856,9 +856,7 @@ def parse_cli_options(project_path: str, tool: dict) -> dict | None:
         parts = re.split(r'[,\s]+', flag_text)
         for p in parts:
             p = p.strip()
-            if p.startswith("--"):
-                desc_map[p] = desc_text
-            elif p.startswith("-") and len(p) == 2:
+            if p.startswith("--") or (p.startswith("-") and len(p) == 2):
                 desc_map[p] = desc_text
 
     # 给 options 补充描述

@@ -50,14 +50,14 @@ def fix_c_file(content: str, filename: str = "") -> str:
     # 强制 TEST_START 宏和文件头注释中的名字匹配当前文件名
     if filename and ('TEST_START' in content or 'Test case:' in content):
         base_name = filename[:-2] if filename.endswith('.c') else filename
-        
+
         # 修复宏调用
         content = re.sub(
             r'TEST_START\s*\(\s*["\'][^"\']+["\']\s*\)',
             f'TEST_START("{base_name}")',
             content,
         )
-        
+
         # 修复注释头
         content = re.sub(
             r'^(\s*\*\s*Test case:\s*)[^\n]+$',
