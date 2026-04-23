@@ -261,6 +261,9 @@ class Orchestrator:
         final_round: int,
     ) -> None:
         """阶段 2: 逐接口闭环（Designer → AutoFix → Reviewer → Runner）"""
+        # 公共测试库只部署一次
+        self.designer._deploy_libs(self.output_dir)
+
         total = len(catalog.interfaces)
         for idx, iface in enumerate(catalog.interfaces, 1):
             if iface.name in completed:
@@ -280,9 +283,9 @@ class Orchestrator:
                 continue
 
             logger.info("")
-            logger.info("=" * 40)
-            logger.info(f"[{idx}/{total}] 接口: {iface.name}")
-            logger.info("=" * 40)
+            logger.info("=" * 50)
+            logger.info(f"  [{idx}/{total}] 接口: {iface.name}  ({iface.type})")
+            logger.info("=" * 50)
 
             # 从 state 中提取该接口的已有 feedback
             saved_feedback = [

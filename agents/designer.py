@@ -352,10 +352,7 @@ class DesignerAgent(BaseAgent):
         self._valid_interfaces = {
             sanitize_name(i.name) for i in catalog.interfaces
         } - {""}
-        logger.info(f"[Designer] 开始生成测试用例，项目: {project_name}")
-
         os.makedirs(output_dir, exist_ok=True)
-        self._deploy_libs(output_dir)
 
         logger.info(f"[Designer] 修复模式，{len(feedback)} 个问题需要修正")
         written_files = self._fix_test_cases(
@@ -390,7 +387,6 @@ class DesignerAgent(BaseAgent):
         self._structural = structural or {}
         self._project_path = project_path or ""
         os.makedirs(output_dir, exist_ok=True)
-        self._deploy_libs(output_dir)
 
         iface_name = interface.name
         self._valid_interfaces.add(sanitize_name(iface_name))
