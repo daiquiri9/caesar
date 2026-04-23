@@ -247,6 +247,7 @@ class DesignerAgent(BaseAgent):
             {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
             {"role": "user", "content": user_message},
         ]
+        logger.info(f"[Designer] 覆盖率补充 阶段1(文本设计): {iface_name}")
         content, _ = self.llm.chat(messages)
         return content
 
@@ -287,6 +288,7 @@ class DesignerAgent(BaseAgent):
             {"role": "system", "content": "You are a test engineer. Return valid JSON only."},
             {"role": "user", "content": msg_content},
         ]
+        logger.info(f"[Designer] 覆盖率补充 阶段2(代码生成): {iface_name}")
         return self.llm.chat_json(messages)
 
     def fix(
