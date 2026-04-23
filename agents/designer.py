@@ -158,13 +158,19 @@ class DesignerAgent(BaseAgent):
             logger.warning("[Designer] supplement: LLM 返回格式不可识别")
             return []
 
+        # 规范化字段名，对齐 _write_test_files 的输入契约
+        ext = "sh" if iface.type == INTERFACE_TYPE_CLI else "c"
         for tc in supplement_cases:
+            tc.setdefault("interface", iface_name)
+            tc.setdefault("code_content", tc.pop("code", ""))
+            tc.setdefault("code_type", ext)
+            tc.setdefault("category", "abn")
             if not tc.get("text_content"):
                 tc["text_content"] = text_content
 
-        return self._write_supplement_files(
-            supplement_cases, iface, safe_name, output_dir, next_seq,
-        )
+        os.makedirs(output_dir, exist_ok=True)
+        self._deploy_libs(output_dir)
+        return self._write_test_files(supplement_cases, output_dir, start_seq=next_seq)
 
     def _supplement_text(
         self,
@@ -283,55 +289,6 @@ class DesignerAgent(BaseAgent):
             {"role": "user", "content": msg_content},
         ]
         return self.llm.chat_json(messages)
-
-    def _write_supplement_files(
-        self,
-        cases: list[dict],
-        iface: InterfaceInfo,
-        safe_name: str,
-        output_dir: str,
-        start_seq: int,
-    ) -> list[dict]:
-        """将 LLM 返回的补充用例写入文件"""
-        written = []
-        seq = start_seq
-        os.makedirs(output_dir, exist_ok=True)
-        self._deploy_libs(output_dir)
-
-        for case in cases:
-            category = case.get("category", "abn")
-            code = case.get("code", "")
-            if not code:
-                continue
-
-            ext = "sh" if iface.type == "cli" else "c"
-            prefix = test_file_prefix(safe_name, category)
-            filename = f"{prefix}.{seq:03d}.{ext}"
-            filepath = os.path.join(output_dir, filename)
-
-            with open(filepath, "w", encoding="utf-8") as f:
-                f.write(code)
-
-            # 写入配套 .md 设计文档
-            text_content = case.get("text_content", "")
-            if text_content:
-                md_filename = f"{prefix}.{seq:03d}.md"
-                md_filepath = os.path.join(output_dir, md_filename)
-                with open(md_filepath, "w", encoding="utf-8") as f:
-                    f.write(text_content)
-
-            tf_info: dict = {
-                "filename": filename,
-                "type": ext,
-                "interface": iface.name,
-                "category": category,
-                "dependencies": [],
-            }
-            written.append(tf_info)
-            logger.info(f"[Designer] 补充用例: {filename} ({case.get('description','')[:60]})")
-            seq += 1
-
-        return written
 
     def fix(
         self,
@@ -857,13 +814,21 @@ assert_succ "output contains myvalue"
         except Exception as e:
             logger.error(f"[Designer] 修复 {filename} 失败: {e}")
 
-    def _write_test_files(self, test_cases: list[dict], output_dir: str) -> list[dict]:
+    def _write_test_files(
+        self, test_cases: list[dict], output_dir: str, start_seq: int = 1,
+    ) -> list[dict]:
         """将测试用例写入文件（线程安全）
+
+        Args:
+            test_cases: LLM 返回的测试用例列表
+            output_dir: 输出目录
+            start_seq: 起始序号（默认 1，覆盖率补充时传入下一个可用序号）
 
         Returns:
             写入的文件信息列表
         """
         written = []
+        seq = start_seq
 
         for tc in test_cases:
             tc_id = tc.get("id", "")
@@ -888,7 +853,7 @@ assert_succ "output contains myvalue"
                     f"不在合法接口列表中（LLM 幻觉）"
                 )
                 continue
-            tc_id = test_file_prefix(safe_name, category) + ".001"
+            tc_id = test_file_prefix(safe_name, category) + f".{seq:03d}"
 
             # 写入文本用例
             md_filename = f"{tc_id}.md"
@@ -913,6 +878,7 @@ assert_succ "output contains myvalue"
                     "type": code_type,
                     "dependencies": tc.get("dependencies", []),
                 })
+            seq += 1
 
         if written:
             names = ", ".join(w["filename"] for w in written)
