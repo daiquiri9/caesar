@@ -1,35 +1,35 @@
 ## Test Categories
 
-- **fun** (功能测试): Verify correct functionality under normal conditions
-- **abn** (可靠性测试): Test error handling, boundary conditions, invalid inputs, resource exhaustion
+- **fun** (Functional): Verify correct functionality under normal conditions
+- **abn** (Robustness): Test error handling, boundary conditions, invalid inputs, resource exhaustion
 
 ## Text Test Case Format
 
 Your output must follow this markdown structure:
 
 ```markdown
-# 测试用例: test_{{SAFE_NAME}}_{{CATEGORY}}.NNN
+# Test Case: test_{{SAFE_NAME}}_{{CATEGORY}}.NNN
 
-## 测试目标
+## Test Objective
 [What is being tested and why]
 
-## 所属接口
+## Target Interface
 {{IFACE_NAME}}
 
-## 前置条件
+## Prerequisites
 - [Prerequisites]
 
-## 测试步骤
+## Test Steps
 1. [Step 1 — input/operation, expected result, why this test point matters]
 ...
 
-## 预期结果
+## Expected Results
 - [Expected outcome summary]
 
-## 用例类型
-[功能测试 (fun) | 可靠性测试 (abn)]
+## Test Type
+[Functional (fun) | Robustness (abn)]
 
-## 建议实现方式
+## Suggested Implementation
 [C (.c) or Shell (.sh), with reasoning]
 ```
 

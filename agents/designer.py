@@ -451,14 +451,14 @@ class DesignerAgent(BaseAgent):
         cat_desc = TEST_CATEGORIES
         is_cli = interface.type == INTERFACE_TYPE_CLI
 
-        # CLI 策略块
+        # CLI strategy block
         cli_block = ""
         if is_cli:
             cmd = interface.command or iface_name
             usage = interface.usage or ""
-            cli_block = f"""\n## CLI 测试策略\n\n这是一个**命令行工具** `{cmd}`，不是 C 库 API。测试必须使用 **Shell 脚本 (.sh)**。\n\n用法: {usage}\n\n测试要点:\n- 验证正常用法的 exit code (0) 和 stdout 输出\n- 验证选项组合的行为（每个选项至少测一次）\n- 验证错误用法的 exit code (非0) 和 stderr 错误信息\n- 使用临时文件/目录作为测试数据，测试结束后清理\n- 不要测试需要 root 权限的操作（除非明确标注）"""
+            cli_block = f"""\n## CLI Testing Strategy\n\nThis is a **command-line tool** `{cmd}`, not a C library API. Tests must use **Shell scripts (.sh)**.\n\nUsage: {usage}\n\nKey points:\n- Verify normal usage exit code (0) and stdout output\n- Verify option combinations (each option tested at least once)\n- Verify invalid usage exit code (non-0) and stderr error messages\n- Use temporary files/directories for test data, clean up after test\n- Do not test operations requiring root privileges (unless explicitly noted)"""
 
-        # 精准上下文注入（仅 API 接口）
+        # API context injection (API interfaces only)
         api_context = ""
         if not is_cli and self._structural and self._project_path:
             ctx = build_interface_context(iface_name, self._structural, self._project_path)
@@ -466,13 +466,13 @@ class DesignerAgent(BaseAgent):
             if ctx_text:
                 api_context = f"\n{ctx_text}\n"
 
-        # Skill 化: 注入类型专属指南
+        # Skill guide injection
         skill_block = ""
         skill_guide = load_skill_guide(category)
         if skill_guide:
-            skill_block = f"\n## {cat_desc.get(category, category)}设计指南\n\n{skill_guide}\n"
+            skill_block = f"\n## {cat_desc.get(category, category)} Design Guide\n\n{skill_guide}\n"
 
-        impl_hint = "Shell 脚本 (.sh) — 这是命令行工具测试" if is_cli else "C 代码(.c) 还是 Shell 脚本(.sh)，以及原因"
+        impl_hint = "Shell script (.sh) — this is a CLI tool test" if is_cli else "C code (.c) or Shell script (.sh), with reasoning"
 
         user_message = render_template(
             self._text_prompt,
