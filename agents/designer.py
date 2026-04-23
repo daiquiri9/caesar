@@ -771,6 +771,14 @@ assert_succ "output contains myvalue"
             if ctx_text:
                 ctx_block = f"\n{ctx_text}\n"
 
+        # 注入跨轮次知识（修复阶段也需要知道已知陷阱）
+        knowledge_block = ""
+        if iface_name and self._knowledge:
+            api_knowledge = query_knowledge(self._knowledge, api=iface_name)[:5]
+            if api_knowledge:
+                lessons = "\n".join(f"- {k['lesson']}" for k in api_knowledge)
+                knowledge_block = f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n"
+
         user_message = f"""请修复以下测试用例。项目名: {project_name}
 
 ## 文件名
@@ -783,8 +791,7 @@ assert_succ "output contains myvalue"
 ```
 {existing}
 ```
-{ctx_block}
-## 要求
+{ctx_block}{knowledge_block}## 要求
 1. 修复所有指出的问题
 2. 返回修复后的完整代码
 3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数{header_hint}

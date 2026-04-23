@@ -21,11 +21,12 @@ PATTERN_RESOURCE_LEAK = "resource_leak"
 PATTERN_API_MISUSE = "api_misuse"
 PATTERN_ASSERTION_LOGIC = "assertion_logic"
 PATTERN_COMPILE_ERROR = "compile_error"
+PATTERN_RUNTIME_ENV = "runtime_env"
 
 
 # 从 runner/reviewer 输出中提取模式的确定性规则
-_EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
-    # (正则, 模式分类, 教训模板)
+_EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
+    # (正则, 模式分类, 教训模板)  lesson_template=None → 使用原始错误消息
     (re.compile(r"SIGSEGV|Segmentation fault|signal 11", re.I),
      PATTERN_NULL_CRASH,
      "传入非法指针导致 SIGSEGV，必须用 fork() 隔离崩溃测试"),
@@ -34,13 +35,21 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str]] = [
      "触发 SIGABRT，需用 fork() 隔离异常终止测试"),
     (re.compile(r"undefined reference|ld returned", re.I),
      PATTERN_COMPILE_ERROR,
-     "链接错误，检查头文件和 -l 链接选项"),
+     None),  # 保留原始链接错误（含具体符号名）
     (re.compile(r"implicit declaration|undeclared identifier", re.I),
      PATTERN_COMPILE_ERROR,
-     "缺少头文件或 API 不存在，只使用接口清单中列出的函数"),
+     None),  # 保留原始编译错误
     (re.compile(r"TEST_ASSERT\s*\(\s*1\s*,", re.I),
      PATTERN_ASSERTION_LOGIC,
      "TEST_ASSERT(1, ...) 永远通过，是无效断言"),
+    # 环境限制导致的反复失败（symlink xattr、权限不足等）
+    (re.compile(
+        r"ATTR_DONTFOLLOW|XATTR_NOFOLLOW|Operation not supported|"
+        r"Permission denied|not permitted|not supported on",
+        re.I,
+    ),
+     PATTERN_RUNTIME_ENV,
+     None),  # 保留原始环境错误消息
 ]
 
 
@@ -149,10 +158,16 @@ def extract_knowledge(
                 key = (api, pattern_name)
                 if key not in seen:
                     seen.add(key)
+                    # 使用原始错误消息的第一行（更具诊断价值）
+                    if lesson_template is None:
+                        first_line = text.strip().split('\n')[0].strip()
+                        lesson = first_line[:200] if first_line else f"{pattern_name} 错误"
+                    else:
+                        lesson = lesson_template
                     new_entries.append({
                         "api": api,
                         "pattern": pattern_name,
-                        "lesson": lesson_template,
+                        "lesson": lesson,
                         "source": f"{source}:round_{round_num}",
                         "round": round_num,
                     })
