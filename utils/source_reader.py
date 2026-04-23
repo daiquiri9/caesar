@@ -420,6 +420,100 @@ def _parse_c_file_fallback(filepath: str) -> list[dict]:
     return symbols
 
 
+def _find_public_headers(project_path: str) -> set[str] | None:
+    """通过解析构建系统 install 规则，识别会被安装的公开头文件。
+
+    支持 Autotools (Makefile.am / Makemodule.am) 和 CMake。
+    返回相对路径集合（如 {'include/libattr.h', 'include/attributes.h'}），
+    或 None 表示未找到构建系统信息（不做过滤）。
+    """
+    installed: set[str] = set()
+    noinst: set[str] = set()
+    found_build_system = False
+
+    # --- Autotools: 扫描 *.am 和 Makefile.in ---
+    # 匹配: pkginclude_HEADERS, include_HEADERS (公开)
+    #        noinst_HEADERS (不安装)
+    _re_public = re.compile(
+        r'(?:pkginclude|include|nobase_include|nobase_pkginclude)_HEADERS'
+        r'\s*[+=]+\s*(.*)', re.DOTALL
+    )
+    _re_noinst = re.compile(
+        r'noinst_HEADERS\s*[+=]+\s*(.*)', re.DOTALL
+    )
+    # Autotools install-*-h 自定义安装指令 (attr 项目风格)
+    _re_install_target = re.compile(
+        r'install-\w+:\s+(.+\.h)'
+    )
+    # 通用: 从续行变量中提取文件名列表
+    _re_header_file = re.compile(r'[\w/.-]+\.h')
+
+    def _collect_headers(text: str) -> list[str]:
+        """从 Makefile 变量值(含续行)中提取 .h 文件路径列表"""
+        # 展开续行
+        block = []
+        for line in text.split('\n'):
+            stripped = line.rstrip()
+            block.append(stripped.rstrip('\\').strip())
+            if not stripped.endswith('\\'):
+                break
+        return _re_header_file.findall(' '.join(block))
+
+    for root, _dirs, filenames in os.walk(project_path):
+        for fname in filenames:
+            if fname in ('Makefile.am', 'Makemodule.am', 'Makefile.in'):
+                fpath = os.path.join(root, fname)
+                try:
+                    with open(fpath, encoding='utf-8', errors='ignore') as f:
+                        content = f.read()
+                except OSError:
+                    continue
+
+                for m in _re_public.finditer(content):
+                    found_build_system = True
+                    for h in _collect_headers(m.group(1)):
+                        installed.add(h)
+
+                for m in _re_noinst.finditer(content):
+                    found_build_system = True
+                    for h in _collect_headers(m.group(1)):
+                        noinst.add(h)
+
+                for m in _re_install_target.finditer(content):
+                    found_build_system = True
+                    for h in _re_header_file.findall(m.group(1)):
+                        installed.add(h)
+
+    # --- CMake ---
+    _re_cmake_install = re.compile(
+        r'install\s*\(\s*FILES\s+([^)]+?)\s+DESTINATION\s+[^)]*include',
+        re.IGNORECASE | re.DOTALL,
+    )
+    for root, _dirs, filenames in os.walk(project_path):
+        for fname in filenames:
+            if fname == 'CMakeLists.txt':
+                fpath = os.path.join(root, fname)
+                try:
+                    with open(fpath, encoding='utf-8', errors='ignore') as f:
+                        content = f.read()
+                except OSError:
+                    continue
+                for m in _re_cmake_install.finditer(content):
+                    found_build_system = True
+                    for h in _re_header_file.findall(m.group(1)):
+                        installed.add(h)
+
+    if not found_build_system:
+        return None
+
+    # 如果只有 noinst 没有 installed，说明构建系统只声明了内部头文件
+    # 将所有 .h 减去 noinst 作为公开候选
+    if not installed and noinst:
+        return noinst  # 返回 noinst 集合，调用方将做"排除"逻辑
+
+    return installed
+
+
 def extract_interfaces_structural(project_path: str) -> dict:
     """聚合项目所有 C/H 文件的结构化信息
 
@@ -499,11 +593,42 @@ def extract_interfaces_structural(project_path: str) -> dict:
 
     result["functions"] = [f for f in result["functions"] if not _in_non_lib_dir(f)]
 
+    # 5) 排除构建系统中标记为 noinst 的内部头文件中的函数
+    build_headers = _find_public_headers(project_path)
+    install_filter_msg = ""
+    if build_headers is not None:
+        before = len(result["functions"])
+        # 判断返回的是 "installed" 白名单还是 "noinst" 黑名单
+        # 如果 build_headers 来自 noinst（无 installed 声明时的回退），做排除
+        # 否则做白名单保留
+        # 统一用规范化的 basename 匹配
+        header_basenames = {os.path.basename(h) for h in build_headers}
+        all_h_basenames = {
+            os.path.basename(f.get("file", ""))
+            for f in result["functions"]
+        }
+
+        # 检查是否为白名单模式（installed 集合与当前函数文件有交集）
+        if header_basenames & all_h_basenames:
+            # 白名单模式：只保留 installed 中的头文件
+            result["functions"] = [
+                f for f in result["functions"]
+                if os.path.basename(f.get("file", "")) in header_basenames
+            ]
+        after = len(result["functions"])
+        filtered = before - after
+        if filtered > 0:
+            install_filter_msg = f" + 非公开头文件({filtered})"
+            logger.info(
+                f"构建系统分析: 排除 {filtered} 个非公开函数 "
+                f"(来自未安装的内部头文件)"
+            )
+
     public_funcs = len(result["functions"])
 
     logger.info(
         f"结构化提取完成: {public_funcs}/{all_funcs} 公开函数 "
-        f"(过滤: static + hidden + .c实现 + 非库目录), "
+        f"(过滤: static + hidden + .c实现 + 非库目录{install_filter_msg}), "
         f"{len(result['structs'])} 结构体, "
         f"{len(result['macros'])} 宏, "
         f"{len(result['enums'])} 枚举"
