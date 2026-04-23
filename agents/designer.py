@@ -848,6 +848,12 @@ assert_succ "output contains myvalue"
             code_ext = ".c" if code_type == "c" else ".sh"
             code_filename = f"{tc_id}{code_ext}"
             code_path = os.path.join(output_dir, code_filename)
+            if not code_content:
+                avail_keys = [k for k in tc if k not in ("interface", "category", "text_content")]
+                logger.warning(
+                    f"[Designer] {tc_id}: code_content 为空，跳过代码写入。"
+                    f" LLM 返回的 keys: {avail_keys}"
+                )
             if code_content:
                 with self._write_lock:
                     with open(code_path, "w", encoding="utf-8") as f:
