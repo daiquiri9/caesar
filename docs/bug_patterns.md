@@ -166,3 +166,16 @@
 - **案例**：`fffeb88` + `6cb1b1f` Runner 在 macOS 上直接报 docker 命令找不到，pipeline 不可用
 - **防范**：① 在 `main.py` 入口用 `os.environ["PATH"] = "/opt/homebrew/bin:..." + os.environ["PATH"]` 补全 PATH ② 对外部命令优先用构建时解析的绝对路径常量（如 `_DOCKER = shutil.which("docker") or "docker"`），不依赖运行时 PATH
 - **检视项**：2d（外部依赖 — 工具可用性前置校验）
+
+### BP-028: 复制方法导致输出契约漂移
+- **根因**：新增功能时复制已有方法改了个名（如 `_write_test_files` → `_write_supplement_files`），副本遗漏了原版的关键逻辑（`.md` 生成、锁保护、序号推导），且未跟随原版的返回值契约演进
+- **案例**：`fb5a75f` `_supplement_text` 直接返回 `llm.chat()` 的 tuple 而非 string（原版 `_generate_text` 已正确解包）；`113ce09` supplement 调用签名与 `llm.chat()` 不匹配；`291b6c1` supplement 改用 `chat_json` 未同步其他签名；`6d0e938` 删除 `_write_supplement_files`，统一走 `_write_test_files` 彻底修复
+- **防范**：① 新增功能路径时禁止复制已有方法——提取公共逻辑为参数化函数，新旧路径都调同一个 ② code review 时用 `grep` 搜同前缀函数名（如 `_write_*_files`）检测平行实现 ③ 每个输出路径必须有契约测试验证输出文件集一致
+- **检视项**：2m, 2c
+
+### BP-029: prompt 模板跨文件内容重复
+- **根因**：多个 `.md` 模板文件通过 `{{TEXT_COMMON}}` 嵌入公共规范，但"宿主文件"里又用不同语言/措辞重复了公共规范的内容（如格式要求在 common 定义一次、在 raw 又用中文写一次），导致 LLM 看到两份矛盾的指令、且维护时只改一处导致指令不同步
+- **案例**：`2ce63d6` `designer_text_raw.md` 的中文"要求"章节（15 行）与 `designer_text_common.md` 的英文格式模板完全重复，展开后 LLM 收到双重格式说明
+- **防范**：① 模板文件只定义**场景特化内容**（变量占位 + 场景专属规则），格式/通用规则只在一个被 `{{INCLUDE}}` 的文件里定义一次 ② 新增模板时检查展开后的完整 prompt，确认无重复段落 ③ 保持统一语言（中/英选一种）
+- **检视项**：2c, 1c
+
