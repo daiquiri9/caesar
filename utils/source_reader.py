@@ -420,11 +420,15 @@ def _parse_c_file_fallback(filepath: str) -> list[dict]:
     return symbols
 
 
-def _find_public_headers(project_path: str) -> set[str] | None:
+def _find_public_headers(
+    project_path: str,
+) -> tuple[str, set[str]] | None:
     """通过解析构建系统 install 规则，识别会被安装的公开头文件。
 
     支持 Autotools (Makefile.am / Makemodule.am) 和 CMake。
-    返回相对路径集合（如 {'include/libattr.h', 'include/attributes.h'}），
+    返回 (mode, headers):
+      - ("whitelist", {...}): 只保留这些头文件中的函数
+      - ("blacklist", {...}): 排除这些头文件中的函数
     或 None 表示未找到构建系统信息（不做过滤）。
     """
     installed: set[str] = set()
@@ -506,12 +510,13 @@ def _find_public_headers(project_path: str) -> set[str] | None:
     if not found_build_system:
         return None
 
-    # 如果只有 noinst 没有 installed，说明构建系统只声明了内部头文件
-    # 将所有 .h 减去 noinst 作为公开候选
-    if not installed and noinst:
-        return noinst  # 返回 noinst 集合，调用方将做"排除"逻辑
-
-    return installed
+    # 有 installed → 白名单（只保留这些）
+    if installed:
+        return ("whitelist", installed)
+    # 只有 noinst → 黑名单（排除这些）
+    if noinst:
+        return ("blacklist", noinst)
+    return None
 
 
 def extract_interfaces_structural(project_path: str) -> dict:
@@ -594,34 +599,30 @@ def extract_interfaces_structural(project_path: str) -> dict:
     result["functions"] = [f for f in result["functions"] if not _in_non_lib_dir(f)]
 
     # 5) 排除构建系统中标记为 noinst 的内部头文件中的函数
-    build_headers = _find_public_headers(project_path)
+    header_filter = _find_public_headers(project_path)
     install_filter_msg = ""
-    if build_headers is not None:
+    if header_filter is not None:
+        mode, headers = header_filter
         before = len(result["functions"])
-        # 判断返回的是 "installed" 白名单还是 "noinst" 黑名单
-        # 如果 build_headers 来自 noinst（无 installed 声明时的回退），做排除
-        # 否则做白名单保留
-        # 统一用规范化的 basename 匹配
-        header_basenames = {os.path.basename(h) for h in build_headers}
-        all_h_basenames = {
-            os.path.basename(f.get("file", ""))
-            for f in result["functions"]
-        }
+        header_basenames = {os.path.basename(h) for h in headers}
 
-        # 检查是否为白名单模式（installed 集合与当前函数文件有交集）
-        if header_basenames & all_h_basenames:
-            # 白名单模式：只保留 installed 中的头文件
+        if mode == "whitelist":
             result["functions"] = [
                 f for f in result["functions"]
                 if os.path.basename(f.get("file", "")) in header_basenames
             ]
-        after = len(result["functions"])
-        filtered = before - after
+        else:  # blacklist
+            result["functions"] = [
+                f for f in result["functions"]
+                if os.path.basename(f.get("file", "")) not in header_basenames
+            ]
+
+        filtered = before - len(result["functions"])
         if filtered > 0:
             install_filter_msg = f" + 非公开头文件({filtered})"
             logger.info(
                 f"构建系统分析: 排除 {filtered} 个非公开函数 "
-                f"(来自未安装的内部头文件)"
+                f"(来自未安装的内部头文件, {mode}模式)"
             )
 
     public_funcs = len(result["functions"])
