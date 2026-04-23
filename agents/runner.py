@@ -58,7 +58,7 @@ class RunnerAgent(BaseAgent):
             return RunReport(status="pass").to_dict()
 
         # 3. 执行测试
-        logger.info(f"[Runner] 执行 {len(executable_files)} 个测试文件...")
+        logger.info(f"[Runner] 执行 {len(executable_files)} 个测试 (共 {len(test_files)} 个文件含设计文档)")
         raw_results = self.docker.run_tests(
             test_dir, executable_files,
             extra_packages=self._extra_packages or None,

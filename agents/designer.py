@@ -359,7 +359,7 @@ class DesignerAgent(BaseAgent):
             project_name, catalog, feedback, output_dir
         )
 
-        logger.info(f"[Designer] 生成完成，共 {len(written_files)} 个测试文件")
+        logger.info(f"[Designer] 修复完成，写入 {len(written_files)} 个文件")
         return written_files
 
     def generate_interface(

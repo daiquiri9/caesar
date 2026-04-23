@@ -99,6 +99,7 @@ class DockerManager:
         self._image_built = False
         self._reuse_container = reuse_container
         self._container_ready = False  # yum 已在复用容器中安装过
+        self._last_include_flags = ""  # 缓存头文件发现日志，避免重复打印
 
     def image_exists(self) -> bool:
         """检查测试镜像是否已存在"""
@@ -251,8 +252,9 @@ class DockerManager:
             logger.warning("未传入 project_path，回退扫描整个 workspace")
         include_flags, src_include_dirs = self._discover_workspace(scan_dir, workspace_dir)
 
-        if include_flags:
+        if include_flags and include_flags != self._last_include_flags:
             logger.info(f"自动发现头文件目录: {include_flags}")
+            self._last_include_flags = include_flags
 
         # 从 -devel 包推导链接 flags（如 libuuid-devel → -luuid）
         link_flags = _derive_link_flags(extra_packages)

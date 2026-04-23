@@ -14,13 +14,13 @@ from rules import FIX_RULES
 logger = logging.getLogger(__name__)
 
 
-def auto_fix_test_dir(test_dir: str) -> int:
+def auto_fix_test_dir(test_dir: str) -> list[str]:
     """扫描目录，修复所有可确定性修复的 C 和 Shell 文件。
 
     Returns:
-        修复的文件数
+        修复的文件名列表
     """
-    fixed_count = 0
+    fixed_files = []
     for filename in sorted(os.listdir(test_dir)):
         filepath = os.path.join(test_dir, filename)
         try:
@@ -39,10 +39,9 @@ def auto_fix_test_dir(test_dir: str) -> int:
         if modified != original:
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(modified)
-            fixed_count += 1
-            logger.info(f"[AutoFix] {filename}")
+            fixed_files.append(filename)
 
-    return fixed_count
+    return fixed_files
 
 
 def fix_c_file(content: str, filename: str = "") -> str:

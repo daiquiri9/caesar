@@ -508,8 +508,8 @@ class Orchestrator:
 
         # --- AutoFix ---
         fixed = auto_fix_test_dir(self.output_dir)
-        if fixed > 0:
-            logger.info(f"Auto-Fix: 修复 {fixed} 个文件")
+        if fixed:
+            logger.info(f"[AutoFix] 修正 {len(fixed)} 个文件: {', '.join(fixed)}")
 
         # --- Review + Run 闭环 ---
         return self._review_run_loop(
@@ -624,6 +624,8 @@ class Orchestrator:
         last_fix_succeeded = True
 
         for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
+            if fix_round > 0:
+                logger.info(f"  --- 修复轮 {fix_round}/{self.MAX_FIX_PER_INTERFACE} ---")
             # Review
             review = self.reviewer.review_interface(
                 iface_name, interface, self.output_dir,
@@ -768,7 +770,9 @@ class Orchestrator:
             structural=structural, project_path=self.project_path,
         )
         merge_test_files(all_test_files, fix_files)
-        auto_fix_test_dir(self.output_dir)
+        fixed = auto_fix_test_dir(self.output_dir)
+        if fixed:
+            logger.info(f"[AutoFix] 修正 {len(fixed)} 个文件: {', '.join(fixed)}")
         return len(fix_files)
 
     def _accumulate_knowledge(

@@ -90,9 +90,9 @@ class ReviewerAgent(BaseAgent):
 
         # 阶段 4: LLM 审查（首次生成 + 无确定性问题时执行）
         if not is_first_gen:
-            logger.info("[Reviewer] 跳过 LLM 审查（修复轮）")
+            logger.info("[Reviewer] 跳过 LLM 审查（修复轮仅做静态检查）")
         elif all_issues:
-            logger.info(f"[Reviewer] 跳过 LLM 审查（已有 {len(all_issues)} 个确定性问题）")
+            logger.info(f"[Reviewer] 跳过 LLM 审查（静态检查已发现 {len(all_issues)} 个问题，先修复再审）")
         else:
             llm_result = self._check_code_quality(test_dir, target_files=target)
             all_issues.extend(llm_result.get("issues", []))
