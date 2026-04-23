@@ -86,7 +86,7 @@ class RunnerAgent(BaseAgent):
             f"({report.passed}/{len(results)} 通过)"
         )
         for f in result["failures"]:
-            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('filename','')} — {f.get('detail','')[:300]}")
+            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('filename','')} — {f.get('detail','')}")
 
         # 保存执行报告（含完整 results 用于诊断）
         full_report = report.to_dict()
