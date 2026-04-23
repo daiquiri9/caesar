@@ -64,6 +64,9 @@ class DesignerAgent(BaseAgent):
         raw_code_prompt = self._load_prompt("designer_code_raw.md")
         self._code_prompt = raw_code_prompt.replace("{{CODE_COMMON}}", code_common)
 
+        # 初始设计用户消息模板
+        self._text_user_prompt = self._load_prompt("designer_text_raw_user.md")
+
         # 覆盖率补充设计两阶段
         raw_sup_text = self._load_prompt("designer_text_cov.md")
         self._sup_text_prompt = raw_sup_text.replace("{{TEXT_COMMON}}", text_common)
@@ -169,7 +172,7 @@ class DesignerAgent(BaseAgent):
                 tc["text_content"] = text_content
 
         os.makedirs(output_dir, exist_ok=True)
-        self._deploy_libs(output_dir)
+        self.deploy_libs(output_dir)
         return self._write_test_files(supplement_cases, output_dir, start_seq=next_seq)
 
     def _supplement_text(
@@ -269,10 +272,8 @@ class DesignerAgent(BaseAgent):
                 ref_path = os.path.join(output_dir, tf["filename"])
                 try:
                     with open(ref_path, encoding="utf-8") as f:
-                        content = f.read()
-                    if len(content) < 8000:
-                        ref_code = content
-                        break
+                        ref_code = f.read()
+                    break
                 except OSError:
                     pass
 
@@ -372,7 +373,7 @@ class DesignerAgent(BaseAgent):
         return all_written
 
 
-    def _deploy_libs(self, output_dir: str):
+    def deploy_libs(self, output_dir: str):
         """将公共测试库文件部署到共享目录 workspace/lib/"""
         # 共享 lib 目录在 output_dir 的同级
         lib_dir = os.path.join(os.path.dirname(output_dir), "lib")
@@ -451,63 +452,45 @@ class DesignerAgent(BaseAgent):
         iface_name = interface.name
         safe_name = sanitize_name(iface_name)
         cat_desc = TEST_CATEGORIES
-
-        user_message = f"""请为以下接口设计 **{cat_desc.get(category, category)}** 的测试方案。项目名: {project_name}
-
-## 接口信息
-
-{iface_text}
-"""
-        # CLI 接口：注入命令行测试策略
         is_cli = interface.type == INTERFACE_TYPE_CLI
+
+        # CLI 策略块
+        cli_block = ""
         if is_cli:
             cmd = interface.command or iface_name
             usage = interface.usage or ""
-            user_message += f"""
-## CLI 测试策略
+            cli_block = f"""\n## CLI 测试策略\n\n这是一个**命令行工具** `{cmd}`，不是 C 库 API。测试必须使用 **Shell 脚本 (.sh)**。\n\n用法: {usage}\n\n测试要点:\n- 验证正常用法的 exit code (0) 和 stdout 输出\n- 验证选项组合的行为（每个选项至少测一次）\n- 验证错误用法的 exit code (非0) 和 stderr 错误信息\n- 使用临时文件/目录作为测试数据，测试结束后清理\n- 不要测试需要 root 权限的操作（除非明确标注）"""
 
-这是一个**命令行工具** `{cmd}`，不是 C 库 API。测试必须使用 **Shell 脚本 (.sh)**。
-
-用法: {usage}
-
-测试要点:
-- 验证正常用法的 exit code (0) 和 stdout 输出
-- 验证选项组合的行为（每个选项至少测一次）
-- 验证错误用法的 exit code (非0) 和 stderr 错误信息
-- 使用临时文件/目录作为测试数据，测试结束后清理
-- 不要测试需要 root 权限的操作（除非明确标注）
-"""
-        # 精准上下文注入（仅 API 接口，CLI 接口无同名函数签名）
+        # 精准上下文注入（仅 API 接口）
+        api_context = ""
         if not is_cli and self._structural and self._project_path:
             ctx = build_interface_context(iface_name, self._structural, self._project_path)
             ctx_text = format_context_for_prompt(ctx)
             if ctx_text:
-                user_message += f"\n{ctx_text}\n"
+                api_context = f"\n{ctx_text}\n"
 
         # Skill 化: 注入类型专属指南
+        skill_block = ""
         skill_guide = load_skill_guide(category)
         if skill_guide:
-            user_message += f"\n## {cat_desc.get(category, category)}设计指南\n\n{skill_guide}\n"
+            skill_block = f"\n## {cat_desc.get(category, category)}设计指南\n\n{skill_guide}\n"
 
-        user_message += f"""
-## 要求
+        impl_hint = "Shell 脚本 (.sh) — 这是命令行工具测试" if is_cli else "C 代码(.c) 还是 Shell 脚本(.sh)，以及原因"
 
-请输出一份 **Markdown 格式的文本测试用例**，包含以下章节：
+        user_message = render_template(
+            self._text_user_prompt,
+            PROJECT_NAME=project_name,
+            IFACE_NAME=iface_name,
+            SAFE_NAME=safe_name,
+            CATEGORY=category,
+            CATEGORY_DESC=cat_desc.get(category, category),
+            IFACE_TEXT=iface_text,
+            CLI_BLOCK=cli_block,
+            API_CONTEXT=api_context,
+            SKILL_BLOCK=skill_block,
+            IMPL_HINT=impl_hint,
+        )
 
-1. **测试目标**: 要验证什么
-2. **所属接口**: {iface_name}
-3. **前置条件**: 环境/依赖要求
-4. **测试步骤**: 编号列出每个测试点（3-5 个），每个测试点说明:
-   - 输入/操作
-   - 预期结果
-   - 为什么这个测试点有价值
-5. **用例类型**: {cat_desc.get(category, category)} ({category})
-6. **建议实现方式**: {"Shell 脚本 (.sh) — 这是命令行工具测试" if is_cli else "C 代码(.c) 还是 Shell 脚本(.sh)，以及原因"}
-
-用例编号: test_{safe_name}_{category}.001
-
-只返回 Markdown 文本，不要包含代码。
-"""
         messages = [
             {"role": "system", "content": self._text_prompt},
             {"role": "user", "content": user_message},

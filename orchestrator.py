@@ -262,7 +262,7 @@ class Orchestrator:
     ) -> None:
         """阶段 2: 逐接口闭环（Designer → AutoFix → Reviewer → Runner）"""
         # 公共测试库只部署一次
-        self.designer._deploy_libs(self.output_dir)
+        self.designer.deploy_libs(self.output_dir)
 
         total = len(catalog.interfaces)
         for idx, iface in enumerate(catalog.interfaces, 1):
@@ -556,7 +556,7 @@ class Orchestrator:
 
         logger.warning(f"{label}连续未修复，自动丢弃文件: {to_delete}")
         all_test_files[:] = [tf for tf in all_test_files if tf["filename"] not in to_delete]
-        
+
         # 将根因及源码写入 unresolved_patterns.md（必须在删除文件前调用）
         self._log_unresolved(to_delete, issues, label)
 
@@ -567,7 +567,7 @@ class Orchestrator:
                     os.remove(path)
                 except OSError as e:
                     logger.debug(f"删除文件失败 {fname}: {e}")
-                    
+
         # 持久化状态，避免崩溃后断点续跑重新加载已删除文件 (R-3)
         self.state.save({"test_files": [tf["filename"] for tf in all_test_files]})
         return [iss for iss in issues if iss.get("file") not in to_delete]
@@ -583,13 +583,13 @@ class Orchestrator:
         entries: list[str] = []
         for fname in sorted(deleted_files):
             related = [iss for iss in issues if iss.get("file") == fname]
-            
+
             # 读取遗留源码（此时文件还未删除）
             filepath = os.path.join(self.output_dir, fname)
             code_snippet = ""
             if os.path.exists(filepath):
                 try:
-                    with open(filepath, "r", encoding="utf-8") as f:
+                    with open(filepath, encoding="utf-8") as f:
                         code_snippet = f.read()
                 except Exception:
                     pass
@@ -602,13 +602,13 @@ class Orchestrator:
                 for iss in related:
                     detail = iss.get("detail") or iss.get("message") or iss.get("description") or ""
                     entries.append(f"- **[{iss.get('type', '?')}]**: {detail}")
-                    
+
             if code_snippet:
                 ext = fname.split(".")[-1]
-                entries.append(f"\n<details><summary>点击查看遗留源码</summary>\n")
+                entries.append("\n<details><summary>点击查看遗留源码</summary>\n")
                 entries.append(f"```{ext}\n{code_snippet}\n```\n</details>")
             entries.append("\n---")
-            
+
         if not entries:
             return
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -761,7 +761,7 @@ class Orchestrator:
             )
             first_line = desc.split("\n")[0][:200] if desc else ""
             logger.error(f"  ├─ [{itype}] {fname}: {first_line}")
-            
+
         unresolved_files = {issue.get("file") or issue.get("filename") for issue in remaining_issues if (issue.get("file") or issue.get("filename"))}
         if unresolved_files:
             self._log_unresolved(unresolved_files, remaining_issues, f"{phase}修复次数耗尽 ({iface_name})")
