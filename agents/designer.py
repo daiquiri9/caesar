@@ -64,9 +64,6 @@ class DesignerAgent(BaseAgent):
         raw_code_prompt = self._load_prompt("designer_code_raw.md")
         self._code_prompt = raw_code_prompt.replace("{{CODE_COMMON}}", code_common)
 
-        # 初始设计用户消息模板
-        self._text_user_prompt = self._load_prompt("designer_text_raw_user.md")
-
         # 覆盖率补充设计两阶段
         raw_sup_text = self._load_prompt("designer_text_cov.md")
         self._sup_text_prompt = raw_sup_text.replace("{{TEXT_COMMON}}", text_common)
@@ -478,7 +475,7 @@ class DesignerAgent(BaseAgent):
         impl_hint = "Shell 脚本 (.sh) — 这是命令行工具测试" if is_cli else "C 代码(.c) 还是 Shell 脚本(.sh)，以及原因"
 
         user_message = render_template(
-            self._text_user_prompt,
+            self._text_prompt,
             PROJECT_NAME=project_name,
             IFACE_NAME=iface_name,
             SAFE_NAME=safe_name,
@@ -492,7 +489,7 @@ class DesignerAgent(BaseAgent):
         )
 
         messages = [
-            {"role": "system", "content": self._text_prompt},
+            {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
             {"role": "user", "content": user_message},
         ]
 
