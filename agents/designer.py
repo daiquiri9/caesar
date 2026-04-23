@@ -312,6 +312,14 @@ class DesignerAgent(BaseAgent):
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(code)
 
+            # 写入配套 .md 设计文档
+            text_content = case.get("text_content", "")
+            if text_content:
+                md_filename = f"{prefix}.{seq:03d}.md"
+                md_filepath = os.path.join(output_dir, md_filename)
+                with open(md_filepath, "w", encoding="utf-8") as f:
+                    f.write(text_content)
+
             tf_info: dict = {
                 "filename": filename,
                 "type": ext,
