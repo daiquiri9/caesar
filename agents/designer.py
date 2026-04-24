@@ -36,7 +36,7 @@ from constants import (
 from coverage import find_source_file
 from knowledge import load_knowledge, query_knowledge
 from llm_client import LLMClient
-from models import InterfaceCatalog, InterfaceInfo
+from models import InterfaceCatalog, InterfaceGroup, InterfaceInfo
 from utils.context_builder import build_interface_context, format_context_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -70,6 +70,10 @@ class DesignerAgent(BaseAgent):
 
         raw_sup_code = self._load_prompt("designer_code_cov.md")
         self._sup_code_prompt = raw_sup_code.replace("{{CODE_COMMON}}", code_common)
+
+        # 分组设计
+        raw_group_text = self._load_prompt("designer_text_group.md")
+        self._group_text_prompt = raw_group_text.replace("{{TEXT_COMMON}}", text_common)
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
         # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
@@ -378,6 +382,186 @@ class DesignerAgent(BaseAgent):
 
         logger.info(f"[Designer] 接口 {iface_name} 完成，{len(all_written)} 个文件")
         return all_written
+
+    def generate_group(
+        self,
+        project_name: str,
+        group: InterfaceGroup,
+        output_dir: str,
+        structural: dict | None = None,
+        project_path: str | None = None,
+    ) -> list[dict]:
+        """为接口分组生成测试用例
+
+        CLI 分组：按选项组生成一个 .sh 覆盖组内所有选项
+        API 分组：按生命周期生成一个 .c 覆盖组内所有 API
+        """
+        self._structural = structural or {}
+        self._project_path = project_path or ""
+        os.makedirs(output_dir, exist_ok=True)
+
+        # 注册白名单
+        for iface in group.interfaces:
+            self._valid_interfaces.add(sanitize_name(iface.name))
+
+        # 选一个代表接口（用于 _generate_code 的签名/类型判断）
+        primary = group.interfaces[0]
+        safe_name = sanitize_name(group.name)
+        is_cli = group.group_type == "cli_options"
+
+        logger.info(
+            f"[Designer] 分组生成: {group.name} "
+            f"({len(group.interfaces)} iface, {len(group.options)} opts)"
+        )
+
+        all_written: list[dict] = []
+        for cat in ACTIVE_CATEGORIES:
+            self._knowledge = load_knowledge(output_dir)
+            try:
+                # ── 阶段 1: 分组文本设计 ──
+                text_content = self._generate_group_text(
+                    project_name, group, cat,
+                )
+                if not text_content:
+                    logger.warning(
+                        f"[Designer] 分组文本生成失败: {group.name}/{cat}"
+                    )
+                    continue
+
+                # ── 阶段 2: 代码生成（复用单接口的 _generate_code）──
+                code_result = self._generate_code(
+                    project_name, primary, cat, text_content
+                )
+                if not code_result:
+                    logger.warning(
+                        f"[Designer] 分组代码生成失败: {group.name}/{cat}"
+                    )
+                    # 至少写文本
+                    tc_id = f"test_{safe_name}_{cat}.001"
+                    ext = "sh" if is_cli else "c"
+                    written = self._write_test_files(
+                        [{"id": tc_id, "category": cat,
+                          "interface": primary.name,
+                          "text_content": text_content,
+                          "code_content": "", "code_type": ext}],
+                        output_dir,
+                    )
+                    all_written.extend(written)
+                    continue
+
+                # 处理 LLM 返回
+                if isinstance(code_result, list):
+                    test_cases = code_result
+                else:
+                    test_cases = code_result.get("test_cases", [])
+
+                for tc in test_cases:
+                    if not tc.get("text_content"):
+                        tc["text_content"] = text_content
+                    tc["category"] = cat
+                    tc["interface"] = primary.name
+
+                written = self._write_test_files(test_cases, output_dir)
+                all_written.extend(written)
+            except Exception as e:
+                logger.error(
+                    f"[Designer] 分组生成异常: {group.name}/{cat}: {e}"
+                )
+
+        logger.info(
+            f"[Designer] 分组 {group.name} 完成，{len(all_written)} 个文件"
+        )
+        return all_written
+
+    def _generate_group_text(
+        self,
+        project_name: str,
+        group: InterfaceGroup,
+        category: str,
+    ) -> str:
+        """为分组生成文本测试设计"""
+        is_cli = group.group_type == "cli_options"
+        primary = group.interfaces[0]
+        safe_name = sanitize_name(group.name)
+        cat_desc = TEST_CATEGORIES
+
+        # 构建接口/选项文本
+        if is_cli:
+            # CLI 分组：列出本组覆盖的选项
+            iface_text = json.dumps(asdict(primary), ensure_ascii=False, indent=2)
+            opts_lines = []
+            for opt in group.options:
+                flag = opt.get("flag", "")
+                long_opt = opt.get("long", "")
+                desc = opt.get("desc", "")
+                label = f"{flag}"
+                if long_opt:
+                    label += f", {long_opt}"
+                opts_lines.append(f"- {label}: {desc}")
+            interfaces_text = (
+                f"## Interface\n\n{iface_text}\n\n"
+                f"## Options to Cover in This Group\n\n"
+                + "\n".join(opts_lines)
+            )
+        else:
+            # API 分组：列出所有接口签名
+            sigs = []
+            for iface in group.interfaces:
+                sig = json.dumps(asdict(iface), ensure_ascii=False, indent=2)
+                sigs.append(f"### {iface.name}\n\n```json\n{sig}\n```")
+            interfaces_text = "## Interfaces in This Group\n\n" + "\n\n".join(sigs)
+
+        # CLI block
+        cli_block = ""
+        if is_cli:
+            cmd = primary.command or primary.name
+            usage = primary.usage or ""
+            cli_block = f"""\n## CLI Testing Strategy\n\nThis is a **command-line tool** `{cmd}`. Tests must use **Shell scripts (.sh)**.\nUsage: {usage}\n\nKey points:\n- Test each option in this group at least once\n- Verify exit codes and stdout/stderr\n- Use temporary files, clean up after test\n"""
+
+        # API context
+        api_context = ""
+        if not is_cli and self._structural and self._project_path:
+            ctx = build_interface_context(
+                primary.name, self._structural, self._project_path
+            )
+            ctx_text = format_context_for_prompt(ctx)
+            if ctx_text:
+                api_context = f"\n{ctx_text}\n"
+
+        # Skill guide
+        skill_block = ""
+        skill_guide = load_skill_guide(category)
+        if skill_guide:
+            skill_block = f"\n## {cat_desc.get(category, category)} Design Guide\n\n{skill_guide}\n"
+
+        user_message = render_template(
+            self._group_text_prompt,
+            PROJECT_NAME=project_name,
+            GROUP_NAME=group.name,
+            GROUP_DESC=group.description,
+            GROUP_TYPE=group.group_type,
+            INTERFACES_TEXT=interfaces_text,
+            CLI_BLOCK=cli_block,
+            API_CONTEXT=api_context,
+            SKILL_BLOCK=skill_block,
+            SAFE_NAME=safe_name,
+            CATEGORY=category,
+            CATEGORY_DESC=cat_desc.get(category, category),
+            LIFECYCLE=group.lifecycle or "N/A",
+        )
+
+        messages = [
+            {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
+            {"role": "user", "content": user_message},
+        ]
+
+        try:
+            logger.info(f"[Designer] 分组文本设计: {group.name}/{category}")
+            content, _ = self.llm.chat(messages)
+            return content
+        except Exception as e:
+            logger.error(f"[Designer] 分组文本设计异常: {group.name}/{category}: {e}")
+            return ""
 
 
     def deploy_libs(self, output_dir: str):

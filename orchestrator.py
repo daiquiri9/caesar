@@ -24,6 +24,7 @@ from constants import (
     PHASE_RUNNER_FAILED,
     sanitize_name,
 )
+from grouper import group_interfaces
 from knowledge import (
     extract_knowledge,
     load_knowledge,
@@ -31,7 +32,7 @@ from knowledge import (
     save_knowledge,
 )
 from llm_client import LLMClient
-from models import InterfaceCatalog, InterfaceInfo
+from models import InterfaceCatalog, InterfaceGroup, InterfaceInfo
 from utils.coverage_manager import CoverageManager, merge_test_files
 from utils.report import (
     format_report_text,
@@ -82,6 +83,7 @@ class Orchestrator:
         # prompts 目录在 ctest 工具自身目录下
         tool_dir = os.path.dirname(os.path.abspath(__file__))
         prompts_dir = os.path.join(tool_dir, "prompts")
+        self.prompts_dir = prompts_dir
         dockerfile_path = os.path.join(tool_dir, "Dockerfile.oetest")
 
         self.analyzer = AnalyzerAgent(self.llm, prompts_dir)
@@ -170,10 +172,21 @@ class Orchestrator:
         completed = set(state.get("completed_interfaces", []))
         all_test_files = state.get("test_files", [])
 
-        # === 阶段 2 + 3: 逐接口闭环 → 全量验证（失败则回环修复）===
+        # === Phase 0: 接口分组 ===
+        groups = self._run_grouper(catalog, state)
+
+        # === 阶段 2 + 3: 按组/按接口闭环 → 全量验证 ===
         prev_failure_count = float("inf")
 
         for final_round in range(self.MAX_FINAL_RETRIES + 1):
+            # 先按组生成（覆盖大部分接口）
+            if groups and final_round == 0:
+                self._run_per_group(
+                    groups, catalog, structural, state,
+                    completed, all_test_files,
+                )
+
+            # 再按接口生成（覆盖分组未覆盖的接口）
             self._run_per_interface_loop(
                 catalog, structural, state, completed, all_test_files, final_round,
             )
@@ -250,6 +263,85 @@ class Orchestrator:
             self.state.save({"interfaces": catalog.to_dict(), "current_round": 0})
 
         return catalog
+
+    def _run_grouper(
+        self,
+        catalog: InterfaceCatalog,
+        state: dict,
+    ) -> list[InterfaceGroup]:
+        """阶段 0: 接口分组（CLI 选项分组 + API CRUD 分组）"""
+        cached = state.get("groups")
+        if cached:
+            groups = [InterfaceGroup.from_dict(g) for g in cached]
+            logger.info(f"已缓存 {len(groups)} 个分组，跳过分组")
+            return groups
+
+        logger.info("")
+        logger.info("=" * 40)
+        logger.info("阶段 0: 接口分组")
+        logger.info("=" * 40)
+
+        groups = group_interfaces(
+            catalog, self.llm, self.prompts_dir,
+        )
+
+        if groups:
+            self.state.save({
+                "interfaces": catalog.to_dict(),
+                "groups": [g.to_dict() for g in groups],
+            })
+
+        return groups
+
+    def _run_per_group(
+        self,
+        groups: list[InterfaceGroup],
+        catalog: InterfaceCatalog,
+        structural: dict,
+        state: dict,
+        completed: set,
+        all_test_files: list[dict],
+    ) -> None:
+        """按分组生成测试用例"""
+        completed_groups = set(state.get("completed_groups", []))
+        self.designer.deploy_libs(self.output_dir)
+
+        total = len(groups)
+        for idx, group in enumerate(groups, 1):
+            if group.name in completed_groups:
+                logger.info(f"[{idx}/{total}] 分组 {group.name}: 已完成，跳过")
+                # 标记组内接口为已完成
+                for iface in group.interfaces:
+                    completed.add(iface.name)
+                continue
+
+            logger.info("")
+            logger.info("=" * 50)
+            logger.info(f"  [{idx}/{total}] 分组: {group.name}  ({group.group_type})")
+            logger.info("=" * 50)
+
+            written = self.designer.generate_group(
+                self.project_name, group, self.output_dir,
+                structural=structural,
+                project_path=self.project_path,
+            )
+
+            all_test_files.extend(written)
+            completed_groups.add(group.name)
+
+            # 标记组内接口为已完成
+            for iface in group.interfaces:
+                completed.add(iface.name)
+
+            # 保存进度
+            self.state.save({
+                "interfaces": catalog.to_dict(),
+                "groups": [g.to_dict() for g in groups],
+                "completed_groups": list(completed_groups),
+                "completed_interfaces": list(completed),
+                "test_files": all_test_files,
+                "phase": "per_group",
+            })
 
     def _run_per_interface_loop(
         self,
