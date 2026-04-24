@@ -137,6 +137,40 @@ class InterfaceCatalog:
 
 
 # ============================================================
+# 接口分组 (Grouper → Orchestrator → Designer)
+# ============================================================
+@dataclass
+class InterfaceGroup:
+    """接口分组 — 将关联的接口/选项合并为一个测试单元
+
+    group_type:
+    - "cli_options": CLI 选项按功能分组，每组生成一个 .sh
+    - "api_lifecycle": API 按 CRUD 生命周期分组，每组生成一个 .c
+    """
+    name: str                                 # 组名如 "symlink_handling"
+    interfaces: list[InterfaceInfo] = field(default_factory=list)
+    group_type: str = "cli_options"            # "cli_options" | "api_lifecycle"
+    description: str = ""                      # 分组说明
+    lifecycle: str = ""                        # 依赖顺序描述
+    options: list[dict] = field(default_factory=list)  # CLI 专用: 本组覆盖的选项
+
+    @classmethod
+    def from_dict(cls, d: dict) -> InterfaceGroup:
+        _warn_dropped_fields(cls, d)
+        return cls(
+            name=d.get("name", ""),
+            interfaces=[InterfaceInfo.from_dict(i) for i in d.get("interfaces", [])],
+            group_type=d.get("group_type", "cli_options"),
+            description=d.get("description", ""),
+            lifecycle=d.get("lifecycle", ""),
+            options=d.get("options", []),
+        )
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ============================================================
 # 测试文件信息 (Designer → Runner/Reviewer)
 # ============================================================
 @dataclass
