@@ -15,7 +15,6 @@ from logging.handlers import RotatingFileHandler
 
 from agents.analyzer import AnalyzerAgent
 from agents.designer import DesignerAgent
-from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
@@ -89,7 +88,6 @@ class Orchestrator:
         self.analyzer = AnalyzerAgent(self.llm, prompts_dir)
         concurrency = config.get("designer", {}).get("concurrency", 1)
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
-        self.reviewer = ReviewerAgent(self.llm, prompts_dir)
         self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path,
                                   reuse_container=reuse_container)
 
@@ -125,13 +123,14 @@ class Orchestrator:
     MAX_FINAL_RETRIES = 2
 
     def run(self) -> bool:
-        """执行完整的测试生成流程（逐接口闭环模式）
+        """执行完整的测试生成流程（分组模式）
 
         流程:
-            1. Analyzer（一次）
-            2. 逐接口: Designer → AutoFix → Reviewer → Runner → 提取 knowledge
-            3. 全量 Runner 验证
-            4. 全量验证失败 → 失败接口回环修复（最多 MAX_FINAL_RETRIES 次）
+            0. Analyzer（一次）→ 接口分组 (Grouper)
+            1. 按组: Designer 生成 → AutoFix → Runner
+            2. 全量 Runner 验证
+            3. 全量验证失败 → 失败组回环修复（最多 MAX_FINAL_RETRIES 次）
+            4. 覆盖率补充（按单 API 精确打击）
 
         Returns:
             是否所有测试全部通过
@@ -169,42 +168,38 @@ class Orchestrator:
             return False
 
         structural = self.state.load_structural()
-        completed = set(state.get("completed_interfaces", []))
+        completed_groups = set(state.get("completed_groups", []))
         all_test_files = state.get("test_files", [])
 
         # === Phase 0: 接口分组 ===
         groups = self._run_grouper(catalog, state)
 
-        # === 阶段 2 + 3: 按组/按接口闭环 → 全量验证 ===
+        # === 阶段 2 + 3: 按组闭环 → 全量验证 ===
         prev_failure_count = float("inf")
+        stale_tracker: dict[str, set[str]] = {}
 
         for final_round in range(self.MAX_FINAL_RETRIES + 1):
-            # 先按组生成（覆盖大部分接口）
-            if groups and final_round == 0:
+            if groups:
                 self._run_per_group(
                     groups, catalog, structural, state,
-                    completed, all_test_files,
+                    completed_groups, all_test_files, final_round
                 )
 
-            # 再按接口生成（覆盖分组未覆盖的接口）
-            self._run_per_interface_loop(
-                catalog, structural, state, completed, all_test_files, final_round,
-            )
-
-            success, run_result, failures, failed_interfaces = (
+            success, run_result, failures, failed_groups = (
                 self._run_full_validation(
-                    catalog, structural, completed, all_test_files, final_round,
+                    catalog, structural, completed_groups, all_test_files, final_round,
+                    groups=groups,
                 )
             )
 
             if success:
                 return self._finalize(
-                    catalog, completed, all_test_files, run_result, structural,
-                    passed=True,
+                    catalog, completed_groups, all_test_files, run_result, structural,
+                    passed=True, groups=groups,
                 )
 
             # 收敛检测 + 回环
-            if failed_interfaces and final_round < self.MAX_FINAL_RETRIES:
+            if failed_groups and final_round < self.MAX_FINAL_RETRIES:
                 current_failures = len(failures)
                 if current_failures >= prev_failure_count:
                     logger.warning(
@@ -213,30 +208,34 @@ class Orchestrator:
                     )
                 else:
                     prev_failure_count = current_failures
-                    completed -= failed_interfaces
+                    # 鸽巢检测：清除连续不收敛的文件
+                    failures = self._detect_and_purge_stale(
+                        failures, stale_tracker, all_test_files, "全量验证"
+                    )
+                    completed_groups -= failed_groups
                     state["feedback"] = failures
                     logger.info(
-                        f"全量验证失败，回环修复 {len(failed_interfaces)} 个接口: "
-                        f"{failed_interfaces}"
+                        f"全量验证失败，回环修复 {len(failed_groups)} 个组: "
+                        f"{failed_groups}"
                     )
                     continue
 
             # 最后一轮仍有失败
-            if failed_interfaces:
+            if failed_groups:
                 logger.info(
-                    f"以下接口将在下次运行时重新进入修复循环: {failed_interfaces}"
+                    f"以下组将在下次运行时重新进入修复循环: {failed_groups}"
                 )
-                completed -= failed_interfaces
+                completed_groups -= failed_groups
 
             return self._finalize(
-                catalog, completed, all_test_files, run_result, structural,
-                passed=False, failures=failures,
+                catalog, completed_groups, all_test_files, run_result, structural,
+                passed=False, failures=failures, groups=groups,
             )
 
         # 不应到达这里，但作为安全兜底
         return self._finalize(
-            catalog, completed, all_test_files, run_result, structural,
-            passed=True,
+            catalog, completed_groups, all_test_files, run_result, structural,
+            passed=True, groups=groups,
         )
 
     # ------------------------------------------------------------------
@@ -299,20 +298,17 @@ class Orchestrator:
         catalog: InterfaceCatalog,
         structural: dict,
         state: dict,
-        completed: set,
+        completed_groups: set,
         all_test_files: list[dict],
+        final_round: int = 0,
     ) -> None:
         """按分组生成测试用例"""
-        completed_groups = set(state.get("completed_groups", []))
         self.designer.deploy_libs(self.output_dir)
 
         total = len(groups)
         for idx, group in enumerate(groups, 1):
             if group.name in completed_groups:
                 logger.info(f"[{idx}/{total}] 分组 {group.name}: 已完成，跳过")
-                # 标记组内接口为已完成
-                for iface in group.interfaces:
-                    completed.add(iface.name)
                 continue
 
             logger.info("")
@@ -320,92 +316,34 @@ class Orchestrator:
             logger.info(f"  [{idx}/{total}] 分组: {group.name}  ({group.group_type})")
             logger.info("=" * 50)
 
-            written = self.designer.generate_group(
-                self.project_name, group, self.output_dir,
-                structural=structural,
-                project_path=self.project_path,
-            )
+            group_feedback = []
+            for f in state.get("feedback", []):
+                fname = f.get("filename", "")
+                if fname.startswith(f"test_{sanitize_name(group.name)}_"):
+                    group_feedback.append(f)
 
-            all_test_files.extend(written)
+            if group_feedback:
+                logger.info(f"  → 包含 {len(group_feedback)} 条错误反馈，进入修复模式")
+                self._fix_and_merge(
+                    catalog, structural, group_feedback, all_test_files,
+                )
+            else:
+                written = self.designer.generate_group(
+                    self.project_name, group, self.output_dir,
+                    structural=structural,
+                    project_path=self.project_path,
+                )
+                all_test_files.extend(written)
+                auto_fix_test_dir(self.output_dir)
             completed_groups.add(group.name)
-
-            # 标记组内接口为已完成
-            for iface in group.interfaces:
-                completed.add(iface.name)
 
             # 保存进度
             self.state.save({
                 "interfaces": catalog.to_dict(),
                 "groups": [g.to_dict() for g in groups],
                 "completed_groups": list(completed_groups),
-                "completed_interfaces": list(completed),
                 "test_files": all_test_files,
                 "phase": "per_group",
-            })
-
-    def _run_per_interface_loop(
-        self,
-        catalog: InterfaceCatalog,
-        structural: dict,
-        state: dict,
-        completed: set,
-        all_test_files: list[dict],
-        final_round: int,
-    ) -> None:
-        """阶段 2: 逐接口闭环（Designer → AutoFix → Reviewer → Runner）"""
-        # 公共测试库只部署一次
-        self.designer.deploy_libs(self.output_dir)
-
-        total = len(catalog.interfaces)
-        for idx, iface in enumerate(catalog.interfaces, 1):
-            if iface.name in completed:
-                logger.info(f"[{idx}/{total}] 接口 {iface.name}: 已完成，跳过")
-                continue
-
-            # 自带测试已覆盖 → 跳过生成
-            existing_cov = iface.existing_coverage
-            if existing_cov and existing_cov.get("call_count", 0) >= 2:
-                cov_files = existing_cov.get("test_files", [])
-                logger.info(
-                    f"[{idx}/{total}] 接口 {iface.name}: "
-                    f"自带测试已覆盖 ({existing_cov['call_count']} 次调用, "
-                    f"{len(cov_files)} 个文件)，跳过"
-                )
-                completed.add(iface.name)
-                continue
-
-            logger.info("")
-            logger.info("=" * 50)
-            logger.info(f"  [{idx}/{total}] 接口: {iface.name}  ({iface.type})")
-            logger.info("=" * 50)
-
-            # 从 state 中提取该接口的已有 feedback
-            saved_feedback = [
-                f for f in state.get("feedback", [])
-                if f.get("filename", "").startswith(
-                    f"test_{sanitize_name(iface.name)}_"
-                )
-            ]
-
-            passed = self._process_one_interface(
-                iface, catalog, structural, all_test_files,
-                prior_feedback=saved_feedback,
-                is_retry=(final_round > 0),
-            )
-
-            if passed:
-                completed.add(iface.name)
-            else:
-                logger.warning(f"接口 {iface.name} 未通过，继续下一个")
-                completed.add(iface.name)  # 标记为已处理，避免死循环
-
-            # 保存进度
-            self.state.save({
-                "interfaces": catalog.to_dict(),
-                "current_round": 0,
-                "phase": "per_interface",
-                "completed_interfaces": list(completed),
-                "test_files": all_test_files,
             })
 
     def _run_full_validation(
@@ -415,11 +353,12 @@ class Orchestrator:
         completed: set,
         all_test_files: list[dict],
         final_round: int,
+        groups: list[InterfaceGroup],
     ) -> tuple[bool, dict, list[dict], set[str]]:
         """阶段 3: 全量 Runner 验证
 
         Returns:
-            (全部通过, run_result, failures, failed_interfaces)
+            (全部通过, run_result, failures, failed_groups)
         """
         logger.info("")
         logger.info("=" * 60)
@@ -434,7 +373,7 @@ class Orchestrator:
             self.state.save({
                 "interfaces": catalog.to_dict(),
                 "phase": PHASE_RUNNER_ERROR,
-                "completed_interfaces": list(completed),
+                "completed_groups": list(completed),
                 "test_files": all_test_files,
                 "feedback": [{"type": "infra_error", "detail": str(e)}],
             })
@@ -446,8 +385,8 @@ class Orchestrator:
         failures = run_result.get("failures", [])
         self._accumulate_knowledge(failures, "runner_final", final_round)
 
-        failed_interfaces, untestable_failures = self._map_failures_to_interfaces(
-            failures, catalog.interfaces
+        failed_groups, untestable_failures = self._map_failures_to_groups(
+            failures, groups
         )
 
         if untestable_failures:
@@ -462,18 +401,19 @@ class Orchestrator:
         logger.warning(
             f"全量验证: {run_result['failed']}/{run_result['total']} 个测试失败"
         )
-        return False, run_result, failures, failed_interfaces
+        return False, run_result, failures, failed_groups
 
     def _finalize(
         self,
         catalog: InterfaceCatalog,
-        completed: set,
+        completed_groups: set,
         all_test_files: list[dict],
         run_result: dict | None,
         structural: dict,
         *,
         passed: bool,
         failures: list[dict] | None = None,
+        groups: list | None = None,
     ) -> bool:
         """生成报告、保存最终状态"""
         if passed:
@@ -483,11 +423,11 @@ class Orchestrator:
             logger.info("=" * 60)
 
         if self.coverage_enabled:
-            self.coverage_mgr.run_all(catalog, all_test_files, structural)
+            self.coverage_mgr.run_all(catalog, all_test_files, structural, groups=groups)
             self.state.save({
                 "interfaces": catalog.to_dict(),
                 "phase": "coverage_done",
-                "completed_interfaces": list(completed),
+                "completed_groups": list(completed_groups),
                 "test_files": all_test_files,
             })
 
@@ -496,7 +436,7 @@ class Orchestrator:
         final_state = {
             "interfaces": catalog.to_dict(),
             "phase": PHASE_COMPLETED if passed else PHASE_RUNNER_FAILED,
-            "completed_interfaces": list(completed),
+            "completed_groups": list(completed_groups),
             "test_files": all_test_files,
         }
         if passed:
@@ -507,119 +447,53 @@ class Orchestrator:
 
         return passed
 
-    def _map_failures_to_interfaces(
-        self, failures: list[dict], interface_list: list[InterfaceInfo]
+    def _map_failures_to_groups(
+        self, failures: list[dict], groups: list[InterfaceGroup]
     ) -> tuple[set[str], list[dict]]:
-        """从失败的测试文件名反推接口名
+        """从失败的测试文件名反推组名，并过滤掉环境不存在导致的不可测失败。"""
+        name_map: dict[str, InterfaceGroup] = {}
+        for g in groups:
+            safe = sanitize_name(g.name)
+            name_map[safe] = g
 
-        文件名格式: test_{sanitize_name}_{category}.NNN.c
-        通过匹配 interface_list 中各接口的 sanitize_name 前缀来定位。
-
-        排除「undefined reference to 接口名」的失败——
-        这类错误说明函数在项目源码和系统库中都不存在，重跑修复也解决不了。
-        """
-
-        # 构建 sanitized_name → interface_name 映射（长名优先，保证最长前缀匹配）
-        name_map: list[tuple[str, str]] = []
-        for iface in interface_list:
-            safe = sanitize_name(iface.name)
-            name_map.append((safe, iface.name))
-        name_map.sort(key=lambda x: len(x[0]), reverse=True)
-
-        # 按接口分组失败
-        iface_failures: dict[str, list[dict]] = {}
+        # 按组名聚合失败
+        group_failures: dict[str, list[dict]] = {}
         for f in failures:
             filename = f.get("filename", "")
-            stem = filename.removeprefix("test_")
-            for safe, iname in name_map:
-                if stem.startswith(f"{safe}_"):
-                    iface_failures.setdefault(iname, []).append(f)
+            for safe in name_map:
+                if filename.startswith(f"test_{safe}_"):
+                    group_failures.setdefault(safe, []).append(f)
                     break
 
-        # 过滤：如果接口的所有失败都是 "undefined reference to '接口名'"，
-        # 说明函数在环境中不存在，标记为不可测，不重进修复循环
         undef_re = re.compile(r"undefined reference to [`'](\w+)'")
-        failed_ifaces: set[str] = set()
+        failed_groups: set[str] = set()
         untestable_failures: list[dict] = []
-        for iname, flist in iface_failures.items():
+
+        for gsafe, flist in group_failures.items():
+            g = name_map.get(gsafe)
+            if not g:
+                failed_groups.add(gsafe)
+                continue
+
+            group_iface_names = [i.name for i in g.interfaces]
             all_undef = True
             for f in flist:
                 error_text = f.get("error", "") + f.get("detail", "")
                 refs = undef_re.findall(error_text)
-                if not refs or iname not in refs:
+                if not refs or not any(n in refs for n in group_iface_names):
                     all_undef = False
                     break
+
             if all_undef:
                 logger.info(
-                    f"接口 {iname} 的所有失败均为 undefined reference，"
-                    f"函数在环境中不存在，标记为不可测"
+                    f"分组 {g.name} 的所有失败均为组内函数的 undefined reference，"
+                    f"标记为不可测"
                 )
                 untestable_failures.extend(flist)
             else:
-                failed_ifaces.add(iname)
+                failed_groups.add(g.name)
 
-        return failed_ifaces, untestable_failures
-
-    def _process_one_interface(
-        self,
-        interface: InterfaceInfo,
-        catalog: InterfaceCatalog,
-        structural: dict,
-        all_test_files: list[dict],
-        prior_feedback: list[dict] | None = None,
-        is_retry: bool = False,
-    ) -> bool:
-        """处理单个接口的完整闭环: 生成 → 审查 → 执行 → 修复
-
-        Args:
-            prior_feedback: 全量验证失败时保存的错误反馈。
-                有值时跳过初次生成，直接走修复循环。
-            is_retry: 是否是全量验证失败后的回环重试。
-                True 时跳过 LLM 审查（失败是编译/运行错误，不是语义问题）。
-
-        Returns:
-            该接口是否通过
-        """
-        iface_name = interface.name
-        safe_name = sanitize_name(iface_name)
-
-        # 检测已有测试文件
-        existing_files = [
-            tf for tf in all_test_files
-            if tf["filename"].startswith(f"test_{safe_name}_")
-        ]
-
-        if existing_files and prior_feedback:
-            # 已有文件 + 全量验证失败反馈 → 跳过生成，直接修复
-            logger.info(
-                f"检测到 {len(existing_files)} 个已有文件 + "
-                f"{len(prior_feedback)} 条反馈，跳过生成直接修复"
-            )
-            self._fix_and_merge(
-                catalog, structural, prior_feedback, all_test_files,
-            )
-        else:
-            # 首次生成
-            try:
-                test_files = self.designer.generate_interface(
-                    self.project_name, interface, self.output_dir,
-                    structural=structural, project_path=self.project_path,
-                )
-            except Exception as e:
-                logger.error(f"Designer 异常 ({iface_name}): {e}")
-                return False
-            merge_test_files(all_test_files, test_files)
-
-        # --- AutoFix ---
-        fixed = auto_fix_test_dir(self.output_dir)
-        if fixed:
-            logger.info(f"[AutoFix] 修正 {len(fixed)} 个文件: {', '.join(fixed)}")
-
-        # --- Review + Run 闭环 ---
-        return self._review_run_loop(
-            iface_name, interface, catalog, structural, all_test_files,
-            skip_llm_review=is_retry,
-        )
+        return failed_groups, untestable_failures
 
     def _detect_and_purge_stale(
         self,
@@ -710,153 +584,6 @@ class Orchestrator:
                 f.write(block)
         except OSError as e:
             logger.debug(f"写入 unresolved_patterns.md 失败: {e}")
-
-    def _review_run_loop(
-        self,
-        iface_name: str,
-        interface: InterfaceInfo,
-        catalog: InterfaceCatalog,
-        structural: dict,
-        all_test_files: list[dict],
-        skip_llm_review: bool = False,
-    ) -> bool:
-        """Review → Run 闭环（最多 MAX_FIX_PER_INTERFACE 轮修复），包含连续不收敛文件自动删除"""
-        is_first_gen = not skip_llm_review
-        stale_reviewer: dict[str, set[str]] = {}
-        stale_runner: dict[str, set[str]] = {}
-        # 上一轮修复是否实际写入了文件；False 时跳过 stale 检测（防止 API 异常误删）
-        last_fix_succeeded = True
-
-        for fix_round in range(self.MAX_FIX_PER_INTERFACE + 1):
-            if fix_round > 0:
-                logger.info(f"  --- 修复轮 {fix_round}/{self.MAX_FIX_PER_INTERFACE} ---")
-            # Review
-            review = self.reviewer.review_interface(
-                iface_name, interface, self.output_dir,
-                is_first_gen=is_first_gen,
-            )
-            if review["status"] == "fail":
-                issues = review.get("issues", [])
-                logger.warning(f"审查发现 {len(issues)} 个问题 (修复轮 {fix_round + 1})")
-                self._log_issues(issues)
-
-                # 仅在上轮修复实际产出文件时才做 stale 检测，避免 API 故障误杀
-                if last_fix_succeeded:
-                    issues = self._detect_and_purge_stale(
-                        issues, stale_reviewer, all_test_files, "审查反馈"
-                    )
-
-                if issues:
-                    self._accumulate_knowledge(issues, "reviewer", fix_round)
-                    if fix_round < self.MAX_FIX_PER_INTERFACE:
-                        fix_count = self._fix_and_merge(catalog, structural, issues, all_test_files)
-                        last_fix_succeeded = fix_count > 0
-                        if not last_fix_succeeded:
-                            logger.warning("修复未产出任何文件（可能 LLM API 异常），下轮跳过 stale 追踪")
-                        is_first_gen = False
-                        continue
-                    else:
-                        self._log_fix_exhausted(iface_name, "审查", issues)
-                        return False
-                else:
-                    # 所有报错文件已被删，当做审查通过继续
-                    pass
-
-            # Review PASS → Run
-            iface_test_files = [
-                tf for tf in all_test_files
-                if tf["filename"].startswith(f"test_{sanitize_name(iface_name)}_")
-            ]
-            if not iface_test_files:
-                logger.warning(f"接口 {iface_name} 无可执行文件")
-                return False
-
-            try:
-                run_result = self.runner.run(self.output_dir, iface_test_files, project_path=self.project_path)
-            except RuntimeError as e:
-                logger.error(f"Runner 异常 ({iface_name}): {e}")
-                return False
-
-            if run_result["status"] == "pass":
-                logger.info(f"✅ 接口 {iface_name} 通过")
-                # 覆盖率补充（--coverage 模式）
-                if self.coverage_enabled:
-                    self.coverage_mgr.run_one(
-                        iface_name, interface, all_test_files, structural
-                    )
-                return True
-
-            # Run failed → 提取知识 + 交回修复
-            failures = run_result.get("failures", [])
-            logger.warning(
-                f"Runner: {run_result['failed']}/{run_result['total']} 失败 "
-                f"(修复轮 {fix_round + 1})"
-            )
-            self._log_issues(failures)
-
-            # 仅在上轮修复实际产出文件时才做 stale 检测
-            if last_fix_succeeded:
-                failures = self._detect_and_purge_stale(
-                    failures, stale_runner, all_test_files, "运行失败"
-                )
-
-            if failures:
-                self._accumulate_knowledge(failures, "runner", fix_round)
-                if fix_round < self.MAX_FIX_PER_INTERFACE:
-                    fix_count = self._fix_and_merge(catalog, structural, failures, all_test_files)
-                    last_fix_succeeded = fix_count > 0
-                    if not last_fix_succeeded:
-                        logger.warning("修复未产出任何文件（可能 LLM API 异常），下轮跳过 stale 追踪")
-                    is_first_gen = False
-                else:
-                    self._log_fix_exhausted(iface_name, "运行", failures)
-                    return False
-            else:
-                # 如果失败的文件都被删了，剩下的文件其实是成功的，进入下一轮复查确认 PASS
-                continue
-
-        return False
-
-    @staticmethod
-    def _log_issues(issues: list[dict]) -> None:
-        """逐条输出 issue 详情（文件 + 类型 + 描述）"""
-        for issue in issues:
-            fname = issue.get("file") or issue.get("filename") or "?"
-            itype = issue.get("type", "unknown")
-            desc = (
-                issue.get("description")
-                or issue.get("error")
-                or issue.get("detail")
-                or ""
-            )
-            # 截断过长描述，保留首行
-            first_line = desc.split("\n")[0][:200] if desc else ""
-            logger.warning(f"  ├─ [{itype}] {fname}: {first_line}")
-
-    def _log_fix_exhausted(
-        self,
-        iface_name: str, phase: str, remaining_issues: list[dict],
-    ) -> None:
-        """修复次数耗尽时的详细日志"""
-        logger.error(
-            f"接口 {iface_name} {phase}修复次数耗尽，"
-            f"仍有 {len(remaining_issues)} 个未解决问题："
-        )
-        for issue in remaining_issues:
-            fname = issue.get("file") or issue.get("filename") or "?"
-            itype = issue.get("type", "unknown")
-            desc = (
-                issue.get("description")
-                or issue.get("error")
-                or issue.get("detail")
-                or ""
-            )
-            first_line = desc.split("\n")[0][:200] if desc else ""
-            logger.error(f"  ├─ [{itype}] {fname}: {first_line}")
-
-        unresolved_files = {issue.get("file") or issue.get("filename") for issue in remaining_issues if (issue.get("file") or issue.get("filename"))}
-        if unresolved_files:
-            self._log_unresolved(unresolved_files, remaining_issues, f"{phase}修复次数耗尽 ({iface_name})")
 
     def _fix_and_merge(
         self,

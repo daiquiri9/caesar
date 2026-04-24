@@ -134,14 +134,9 @@ STANDARD_C_HEADERS = frozenset({
 # ============================================================
 # Orchestrator 阶段标识（状态机）
 # ============================================================
-PHASE_DESIGNER_ERROR = "designer_error"
-PHASE_REVIEW_FAILED = "review_failed"
-PHASE_REVIEWED = "reviewed"
 PHASE_RUNNER_ERROR = "runner_error"
 PHASE_RUNNER_FAILED = "runner_failed"
 PHASE_COMPLETED = "completed"
-PHASE_MAX_ROUNDS = "max_rounds_reached"
-
 
 # ============================================================
 # 公共工具函数

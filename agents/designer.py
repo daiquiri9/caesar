@@ -1,10 +1,11 @@
 """Designer Agent
 
-基于接口清单生成全量测试用例。
+基于接口分组生成全量测试用例。
 生成文本用例 (.md) 和自动化用例 (.c/.sh)，一一对应。
 
 策略：
-  - 每次 LLM 调用只处理 1 个接口的 1 个用例类型
+  - 按分组生成：每个 InterfaceGroup 生成一套测试（text + code）
+  - 覆盖率补充：按单接口精确补充（supplement）
   - 支持并发调用 LLM，通过 config.designer.concurrency 控制并发数
   - 避免单次返回大 JSON 被 max_tokens 截断
 """
@@ -52,31 +53,37 @@ class DesignerAgent(BaseAgent):
         text_common = self._load_prompt("designer_text_common.md")
 
         from rules import generate_forbidden_patterns
-        code_common = self._load_prompt("designer_code_common.md").replace(
-            "{{FIX_RULES}}", generate_forbidden_patterns()
+        fix_rules = generate_forbidden_patterns()
+
+        code_api_common = self._load_prompt("designer_code_api_common.md").replace(
+            "{{FIX_RULES}}", fix_rules
         )
-        self._shared_rules = code_common
+        self._shared_rules = code_api_common
+
+        code_cli_common = self._load_prompt("designer_code_cli_common.md").replace(
+            "{{FIX_RULES}}", fix_rules
+        )
 
         # 初始设计两阶段
         raw_text_prompt = self._load_prompt("designer_text_raw.md")
         self._text_prompt = raw_text_prompt.replace("{{TEXT_COMMON}}", text_common)
 
-        raw_code_prompt = self._load_prompt("designer_code_raw.md")
-        self._code_prompt = raw_code_prompt.replace("{{CODE_COMMON}}", code_common)
+        raw_code_api = self._load_prompt("designer_code_api_raw.md")
+        self._code_api_prompt = raw_code_api.replace("{{CODE_COMMON}}", code_api_common)
+
+        raw_code_cli = self._load_prompt("designer_code_cli_raw.md")
+        self._code_cli_prompt = raw_code_cli.replace("{{CODE_CLI_COMMON}}", code_cli_common)
 
         # 覆盖率补充设计两阶段
         raw_sup_text = self._load_prompt("designer_text_cov.md")
         self._sup_text_prompt = raw_sup_text.replace("{{TEXT_COMMON}}", text_common)
 
-        raw_sup_code = self._load_prompt("designer_code_cov.md")
-        self._sup_code_prompt = raw_sup_code.replace("{{CODE_COMMON}}", code_common)
+        raw_sup_code = self._load_prompt("designer_code_api_cov.md")
+        self._sup_code_prompt = raw_sup_code.replace("{{CODE_COMMON}}", code_api_common)
 
-        # 分组设计
-        raw_group_text = self._load_prompt("designer_text_group.md")
-        self._group_text_prompt = raw_group_text.replace("{{TEXT_COMMON}}", text_common)
         # 文件写入锁（虽然文件名不同，但保护目录级操作）
         self._write_lock = threading.Lock()
-        # 合法接口白名单（run/generate_interface 时建立，_write_test_files 校验）
+        # 合法接口白名单
         self._valid_interfaces: set[str] = set()
 
     @staticmethod
@@ -166,15 +173,7 @@ class DesignerAgent(BaseAgent):
         ext = "sh" if iface.type == INTERFACE_TYPE_CLI else "c"
         for tc in supplement_cases:
             tc.setdefault("interface", iface_name)
-            # LLM 可能把代码放在不同的 key 里，按优先级尝试
-            if not tc.get("code_content"):
-                for key in ("code", "answer", "script", "content"):
-                    val = tc.pop(key, "")
-                    if val:
-                        tc["code_content"] = val
-                        break
-                else:
-                    tc.setdefault("code_content", "")
+            tc.setdefault("code_content", "")
             tc.setdefault("code_type", ext)
             tc.setdefault("category", "abn")
             if not tc.get("text_content"):
@@ -340,49 +339,6 @@ class DesignerAgent(BaseAgent):
         logger.info(f"[Designer] 修复完成，写入 {len(written_files)} 个文件")
         return written_files
 
-    def generate_interface(
-        self,
-        project_name: str,
-        interface: InterfaceInfo,
-        output_dir: str,
-        structural: dict | None = None,
-        project_path: str | None = None,
-    ) -> list[dict]:
-        """为单个接口生成 fun+abn 测试用例（逐接口闭环模式）
-
-        每次调用前重新加载 knowledge，确保前一个接口的教训能注入当前接口。
-
-        Args:
-            project_name: 项目名
-            interface: 接口信息（InterfaceInfo）
-            output_dir: 输出目录
-            structural: tree-sitter 结构化分析数据
-            project_path: 项目源码路径
-
-        Returns:
-            生成的测试文件信息列表
-        """
-        self._structural = structural or {}
-        self._project_path = project_path or ""
-        os.makedirs(output_dir, exist_ok=True)
-
-        iface_name = interface.name
-        self._valid_interfaces.add(sanitize_name(iface_name))
-        logger.info(f"[Designer] 生成接口 {iface_name} 的测试用例")
-
-        all_written = []
-        for cat in ACTIVE_CATEGORIES:
-            # 每个 category 前重新加载 knowledge（前一个接口的教训可能已更新）
-            self._knowledge = load_knowledge(output_dir)
-            try:
-                written = self._generate_one(project_name, interface, cat, output_dir)
-                all_written.extend(written)
-            except Exception as e:
-                logger.error(f"[Designer] 生成失败: {iface_name}/{cat}: {e}")
-
-        logger.info(f"[Designer] 接口 {iface_name} 完成，{len(all_written)} 个文件")
-        return all_written
-
     def generate_group(
         self,
         project_name: str,
@@ -535,7 +491,7 @@ class DesignerAgent(BaseAgent):
             skill_block = f"\n## {cat_desc.get(category, category)} Design Guide\n\n{skill_guide}\n"
 
         user_message = render_template(
-            self._group_text_prompt,
+            self._text_prompt,
             PROJECT_NAME=project_name,
             GROUP_NAME=group.name,
             GROUP_DESC=group.description,
@@ -586,117 +542,6 @@ class DesignerAgent(BaseAgent):
         logger.info(f"[Designer] 公共测试库已部署到 {lib_dir}")
 
 
-    def _generate_one(
-        self,
-        project_name: str,
-        interface: InterfaceInfo,
-        category: str,
-        output_dir: str,
-    ) -> list[dict]:
-        """为单个接口的单个类型生成测试用例（两阶段：先文本设计 → 后代码实现）"""
-        iface_name = interface.name
-        safe_name = sanitize_name(iface_name)
-
-        # ── 阶段 1: 生成文本用例（测试设计） ──
-        text_content = self._generate_text(project_name, interface, category)
-        if not text_content:
-            logger.warning(f"[Designer] 文本用例生成失败: {iface_name}/{category}")
-            return []
-
-        # ── 阶段 2: 基于文本用例生成自动化代码 ──
-        code_result = self._generate_code(
-            project_name, interface, category, text_content
-        )
-        if not code_result:
-            logger.warning(f"[Designer] 代码生成失败: {iface_name}/{category}，仅保留文本用例")
-            # 至少写入文本用例
-            tc_id = f"test_{safe_name}_{category}.001"
-            return self._write_test_files(
-                [{"id": tc_id, "category": category, "interface": iface_name,
-                  "text_content": text_content, "code_content": "", "code_type": "sh"}],
-                output_dir,
-            )
-
-        # 合并文本设计到结果；强制覆盖 category/interface（不信任 LLM 返回值）
-        # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
-        if isinstance(code_result, list):
-            test_cases = code_result
-        else:
-            test_cases = code_result.get("test_cases", [])
-        for tc in test_cases:
-            if not tc.get("text_content"):
-                tc["text_content"] = text_content
-            # LLM 可能返回错误的 category（如被要求生成 abn 却返回 fun），
-            # 导致文件名错误 → 覆盖性检查永远不通过 → 死循环
-            tc["category"] = category
-            tc["interface"] = iface_name
-
-        return self._write_test_files(test_cases, output_dir)
-
-    # ── 两阶段内部方法 ──
-
-    def _generate_text(
-        self, project_name: str, interface: InterfaceInfo, category: str
-    ) -> str:
-        """阶段 1: 生成文本测试设计（markdown）
-
-        让 LLM 先 "想清楚要测什么"，产出结构化的测试方案。
-        """
-        iface_text = json.dumps(asdict(interface), ensure_ascii=False, indent=2)
-        iface_name = interface.name
-        safe_name = sanitize_name(iface_name)
-        cat_desc = TEST_CATEGORIES
-        is_cli = interface.type == INTERFACE_TYPE_CLI
-
-        # CLI strategy block
-        cli_block = ""
-        if is_cli:
-            cmd = interface.command or iface_name
-            usage = interface.usage or ""
-            cli_block = f"""\n## CLI Testing Strategy\n\nThis is a **command-line tool** `{cmd}`, not a C library API. Tests must use **Shell scripts (.sh)**.\n\nUsage: {usage}\n\nKey points:\n- Verify normal usage exit code (0) and stdout output\n- Verify option combinations (each option tested at least once)\n- Verify invalid usage exit code (non-0) and stderr error messages\n- Use temporary files/directories for test data, clean up after test\n- Do not test operations requiring root privileges (unless explicitly noted)"""
-
-        # API context injection (API interfaces only)
-        api_context = ""
-        if not is_cli and self._structural and self._project_path:
-            ctx = build_interface_context(iface_name, self._structural, self._project_path)
-            ctx_text = format_context_for_prompt(ctx)
-            if ctx_text:
-                api_context = f"\n{ctx_text}\n"
-
-        # Skill guide injection
-        skill_block = ""
-        skill_guide = load_skill_guide(category)
-        if skill_guide:
-            skill_block = f"\n## {cat_desc.get(category, category)} Design Guide\n\n{skill_guide}\n"
-
-        impl_hint = "Shell script (.sh) — this is a CLI tool test" if is_cli else "C code (.c) or Shell script (.sh), with reasoning"
-
-        user_message = render_template(
-            self._text_prompt,
-            PROJECT_NAME=project_name,
-            IFACE_NAME=iface_name,
-            SAFE_NAME=safe_name,
-            CATEGORY=category,
-            CATEGORY_DESC=cat_desc.get(category, category),
-            IFACE_TEXT=iface_text,
-            CLI_BLOCK=cli_block,
-            API_CONTEXT=api_context,
-            SKILL_BLOCK=skill_block,
-            IMPL_HINT=impl_hint,
-        )
-
-        messages = [
-            {"role": "system", "content": "You are a senior test architect. Respond in markdown only."},
-            {"role": "user", "content": user_message},
-        ]
-
-        try:
-            content, _truncated = self.llm.chat(messages)
-            return content.strip()
-        except Exception as e:
-            logger.error(f"[Designer] 文本用例生成异常: {iface_name}/{category}: {e}")
-            return ""
-
     def _generate_code(
         self,
         project_name: str,
@@ -742,31 +587,10 @@ class DesignerAgent(BaseAgent):
 6. 必须覆盖上面测试设计方案中列出的所有测试点
 7. 每个测试点对应设计方案中的一个步骤{header_hint}
 """
-        # CLI 接口：强制 .sh + CLI 测试规范
+        # 根据接口类型选择对应的 prompt
         is_cli = interface.type == INTERFACE_TYPE_CLI
-        if is_cli:
-            cmd = interface.command or iface_name
-            user_message += f"""
-## CLI 测试规范
-
-**必须使用 Shell 脚本 (.sh)**，不要用 C 代码。命令名: `{cmd}`
-
-测试模式（先执行命令，下一行用 assert_succ/assert_fail 判断 $?）:
-```bash
-{cmd} -s myattr -V myvalue "$tmpfile"
-assert_succ "set attr"
-
-{cmd} -g nonexistent "$tmpfile" 2>/dev/null
-assert_fail "get missing attr"
-
-output=$({cmd} -g myattr "$tmpfile" 2>&1)
-echo "$output" | grep -q "myvalue"
-assert_succ "output contains myvalue"
-```
-- 用临时目录 `$(mktemp -d)` 隔离测试数据
-- 测试结束前 `rm -rf "$tmpdir"` 清理
-"""
-        code_type_hint = "sh" if is_cli else "sh 或 c"
+        code_type_hint = "sh" if is_cli else "c"
+        system_prompt = self._code_cli_prompt if is_cli else self._code_api_prompt
         user_message += f"""
 请返回 JSON:
 ```json
@@ -785,7 +609,7 @@ assert_succ "output contains myvalue"
 ```
 """
         messages = [
-            {"role": "system", "content": self._code_prompt},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
         ]
 
@@ -847,37 +671,11 @@ assert_succ "output contains myvalue"
 
         # 处理通用问题（无特定文件的反馈，如覆盖性 gap）
         if generic_issues and not files_to_fix:
-            logger.info(f"[Designer] 处理 {len(generic_issues)} 个通用问题")
-            # 从 feedback 提取需要生成的接口+类型
-            tasks_to_gen = []
-            for issue in generic_issues:
-                iface_name = issue.get("interface", "")
-                # 从 detail 推断缺少的类型
-                detail = issue.get("detail", "")
-                for cat in TEST_CATEGORY_KEYS:
-                    if cat in detail:
-                        # 找到对应接口
-                        for iface in catalog.interfaces:
-                            if iface.name == iface_name:
-                                tasks_to_gen.append((iface, cat))
-                                break
-
-            if tasks_to_gen:
-                logger.info(f"[Designer] 定向生成 {len(tasks_to_gen)} 个缺失用例")
-                for iface, cat in tasks_to_gen:
-                    try:
-                        written = self._generate_one(
-                            project_name, iface, cat, output_dir
-                        )
-                        all_written.extend(written)
-                    except Exception as e:
-                        logger.error(f"[Designer] 生成失败: {iface.name}/{cat}: {e}")
-            else:
-                # 无法定位具体缺失，跳过（不再 fallback 全量重生成）
-                logger.warning(
-                    "[Designer] 无法定位缺失用例，跳过通用问题修复。"
-                    f"详情: {[i.get('detail','') for i in generic_issues]}"
-                )
+            logger.warning(
+                f"[Designer] {len(generic_issues)} 个通用问题无法定位到具体文件，"
+                f"将在下一轮组重试中处理。"
+                f"详情: {[i.get('detail','') for i in generic_issues]}"
+            )
 
         return all_written
 
@@ -959,7 +757,7 @@ assert_succ "output contains myvalue"
 ```
 """
         messages = [
-            {"role": "system", "content": self._code_prompt},
+            {"role": "system", "content": self._code_api_prompt},
             {"role": "user", "content": user_message},
         ]
 

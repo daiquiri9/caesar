@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def _load_cli_prompt(prompts_dir: str) -> str:
-    path = os.path.join(prompts_dir, "grouper_cli.md")
+    path = os.path.join(prompts_dir, "grouper.md")
     with open(path, encoding="utf-8") as f:
         return f.read()
 

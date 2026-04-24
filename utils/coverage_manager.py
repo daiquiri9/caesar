@@ -53,6 +53,7 @@ class CoverageManager:
         catalog: InterfaceCatalog,
         all_test_files: list[dict],
         structural: dict,
+        groups: list | None = None,
     ) -> None:
         """覆盖率补充阶段：对所有有通过测试的接口采集覆盖率并补充用例"""
         logger.info("")
@@ -60,17 +61,30 @@ class CoverageManager:
         logger.info("阶段 4: 覆盖率补充")
         logger.info("=" * 40)
 
+        # 构建接口→组名映射
+        iface_to_group: dict[str, str] = {}
+        if groups:
+            for g in groups:
+                for iface in g.interfaces:
+                    iface_to_group[iface.name] = g.name
+
         for iface in catalog.interfaces:
             safe_name = sanitize_name(iface.name)
+            group_name = iface_to_group.get(iface.name)
+            group_safe = sanitize_name(group_name) if group_name else None
+
+            # 检查是否有已通过的测试（组级或接口级）
             has_passed_tests = any(
-                tf["filename"].startswith(f"test_{safe_name}_")
+                tf["filename"].startswith(f"test_{safe_name}_") or
+                (group_safe and tf["filename"].startswith(f"test_{group_safe}_"))
                 for tf in all_test_files
             )
             if not has_passed_tests:
                 continue
             try:
                 self.run_one(
-                    iface.name, iface, all_test_files, structural
+                    iface.name, iface, all_test_files, structural,
+                    group_name=group_name,
                 )
             except Exception as e:
                 logger.warning(f"[Coverage] {iface.name} 覆盖率补充异常: {e}")
@@ -81,6 +95,7 @@ class CoverageManager:
         interface: InterfaceInfo,
         all_test_files: list[dict],
         structural: dict,
+        group_name: str | None = None,
     ) -> None:
         """单个接口的覆盖率分析 + 用例补充。
 
@@ -89,10 +104,23 @@ class CoverageManager:
         有 gaps 时调用 Designer.supplement 生成补充用例并执行验证。
         """
         safe_name = sanitize_name(iface_name)
-        iface_test_files = [
-            tf for tf in all_test_files
-            if tf["filename"].startswith(f"test_{safe_name}_")
-        ]
+        group_safe = sanitize_name(group_name) if group_name else None
+
+        # 扩展搜索范围：组级文件 + 接口级文件
+        iface_test_files = []
+        for tf in all_test_files:
+            fn = tf["filename"]
+            if fn.startswith(f"test_{safe_name}_"):
+                iface_test_files.append(tf)
+            elif group_safe and fn.startswith(f"test_{group_safe}_"):
+                iface_test_files.append(tf)
+
+        if group_safe and group_safe != safe_name:
+            logger.info(
+                f"[Coverage] API {iface_name}: "
+                f"从组 {group_name} 借用 {len(iface_test_files)} 个测试文件"
+            )
+
         is_cli = interface.type == INTERFACE_TYPE_CLI
 
         coverage_gaps: list[dict] = []
