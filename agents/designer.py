@@ -548,6 +548,9 @@ class DesignerAgent(BaseAgent):
             CATEGORY=category,
             CATEGORY_DESC=cat_desc.get(category, category),
             LIFECYCLE=group.lifecycle or "N/A",
+            # TEXT_COMMON 中引用的占位符
+            IFACE_NAME=group.name,
+            IFACE_TEXT=interfaces_text,
         )
 
         messages = [
