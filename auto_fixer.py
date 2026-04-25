@@ -14,8 +14,15 @@ from rules import FIX_RULES
 logger = logging.getLogger(__name__)
 
 
-def auto_fix_test_dir(test_dir: str) -> list[str]:
+def auto_fix_test_dir(
+    test_dir: str, project_headers: dict[str, str] | None = None,
+) -> list[str]:
     """扫描目录，修复所有可确定性修复的 C 和 Shell 文件。
+
+    Args:
+        test_dir: 测试用例目录
+        project_headers: 接口名 → 头文件 basename 映射（如 {"attr_copy_fd": "libattr.h"}），
+            用于替换 LLM 瞎编的不存在头文件名
 
     Returns:
         修复的文件名列表
@@ -30,7 +37,7 @@ def auto_fix_test_dir(test_dir: str) -> list[str]:
             continue
 
         if filename.endswith(".c"):
-            modified = fix_c_file(original, filename)
+            modified = fix_c_file(original, filename, project_headers)
         elif filename.endswith(".sh"):
             modified = fix_sh_file(original)
         else:
@@ -44,8 +51,17 @@ def auto_fix_test_dir(test_dir: str) -> list[str]:
     return fixed_files
 
 
-def fix_c_file(content: str, filename: str = "") -> str:
-    """对单个 C 文件应用所有确定性修复规则。"""
+def fix_c_file(
+    content: str, filename: str = "",
+    project_headers: dict[str, str] | None = None,
+) -> str:
+    """对单个 C 文件应用所有确定性修复规则。
+
+    Args:
+        content: C 文件内容
+        filename: 文件名（用于 TEST_START 名称修正和头文件查找）
+        project_headers: 接口名 → 头文件 basename 映射
+    """
 
     # 强制 TEST_START 宏和文件头注释中的名字匹配当前文件名
     if filename and ('TEST_START' in content or 'Test case:' in content):
@@ -53,7 +69,7 @@ def fix_c_file(content: str, filename: str = "") -> str:
 
         # 修复宏调用
         content = re.sub(
-            r'TEST_START\s*\(\s*["\'][^"\']+["\']\s*\)',
+            r'TEST_START\s*\(\s*["\'\'][^"\']+["\'\']\s*\)',
             f'TEST_START("{base_name}")',
             content,
         )
@@ -136,9 +152,70 @@ def fix_c_file(content: str, filename: str = "") -> str:
                 flags=re.MULTILINE,
             )
 
+    # ── 项目头文件修正：替换 LLM 瞎编的不存在头文件 ──
+    if project_headers and filename:
+        content = _fix_project_headers(content, filename, project_headers)
+
     # POSIX 标准头文件自动补全
     content = _ensure_standard_includes(content)
 
+    return content
+
+# ── 项目头文件修正 ──
+
+# 已知的标准/系统头文件基名（不需要项目修正）
+_SYSTEM_HEADER_BASENAMES = {
+    "stdio.h", "stdlib.h", "string.h", "unistd.h", "fcntl.h", "errno.h",
+    "signal.h", "pthread.h", "time.h", "math.h", "setjmp.h", "dirent.h",
+    "stdint.h", "stddef.h", "stdbool.h", "limits.h", "assert.h", "ctype.h",
+    "sys/stat.h", "sys/types.h", "sys/wait.h", "sys/mman.h", "sys/xattr.h",
+    "sys/socket.h", "sys/un.h", "sys/ioctl.h", "sys/time.h", "sys/select.h",
+    "linux/xattr.h", "arpa/inet.h", "netinet/in.h", "net/if.h",
+}
+
+
+def _fix_project_headers(
+    content: str, filename: str, header_map: dict[str, str],
+) -> str:
+    """根据测试文件名反推接口，替换错误的头文件为该接口声明所在的精确头文件。
+
+    流程：filename(test_attr_copy_fd_fun.001.c) → 接口名(attr_copy_fd)
+         → header_map["attr_copy_fd"] → libattr.h
+    """
+    if not header_map:
+        return content
+
+    # 从文件名反推接口名，查找精确头文件
+    from constants import extract_interface_from_filename
+    iface_name = extract_interface_from_filename(filename)
+    correct_header = header_map.get(iface_name, "")
+    if not correct_header:
+        return content
+
+    # 收集已有的项目头文件 basenames（用于判断哪些 include 是合法的）
+    known_headers = set(header_map.values())
+
+    def _replace_bad_include(m: re.Match) -> str:
+        header_name = m.group(1)
+        basename = os.path.basename(header_name)
+        # 跳过系统头文件和测试库
+        if basename in _SYSTEM_HEADER_BASENAMES or "lib_test" in basename:
+            return m.group(0)
+        # 跳过已知存在的项目头文件
+        if basename in known_headers:
+            return m.group(0)
+        # 不存在 → 替换为该接口的精确头文件
+        logger.info(
+            f"[AutoFix] {filename}: {header_name} → {correct_header}"
+            f" (接口 {iface_name} 声明于此)"
+        )
+        return f'#include "{correct_header}"'
+
+    content = re.sub(
+        r'#include\s*"([^"]+\.h)"',
+        _replace_bad_include,
+        content,
+    )
     return content
 
 

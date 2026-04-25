@@ -23,6 +23,7 @@ from agents.base import BaseAgent
 from constants import (
     ACTIVE_CATEGORIES,
     DEFAULT_CONCURRENCY,
+    INTERFACE_TYPE_API,
     INTERFACE_TYPE_CLI,
     TEST_CATEGORIES,
     TEST_CATEGORY_KEYS,
@@ -98,11 +99,11 @@ class DesignerAgent(BaseAgent):
         - 生成时：传 interface（精确）
         - 修复时：传 catalog + filename（反查）
         """
-        if interface and interface.type == "function" and getattr(interface, "file", ""):
+        if interface and interface.type == INTERFACE_TYPE_API and getattr(interface, "file", ""):
             return f"\n本接口实际声明于源文件的 `{interface.file}` 中，请务必 #include 对应的系统或项目头文件。"
         if catalog and filename:
             for iface in catalog.interfaces:
-                if iface.type == "function" and getattr(iface, "file", ""):
+                if iface.type == INTERFACE_TYPE_API and getattr(iface, "file", ""):
                     safe = sanitize_name(iface.name)
                     if f"test_{safe}_" in filename:
                         return f"\n本接口实际声明于源文件的 `{iface.file}` 中，请务必 #include 对应的系统或项目头文件。"

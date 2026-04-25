@@ -168,6 +168,7 @@ class Orchestrator:
             return False
 
         structural = self.state.load_structural()
+        self._project_headers = self._get_project_headers(catalog)
         completed_groups = set(state.get("completed_groups", []))
         all_test_files = state.get("test_files", [])
 
@@ -334,7 +335,7 @@ class Orchestrator:
                     project_path=self.project_path,
                 )
                 all_test_files.extend(written)
-                auto_fix_test_dir(self.output_dir)
+                auto_fix_test_dir(self.output_dir, self._project_headers)
             completed_groups.add(group.name)
 
             # 保存进度
@@ -366,7 +367,7 @@ class Orchestrator:
         logger.info("=" * 60)
 
         try:
-            auto_fix_test_dir(self.output_dir)
+            auto_fix_test_dir(self.output_dir, self._project_headers)
             run_result = self.runner.run(self.output_dir, all_test_files, project_path=self.project_path)
         except RuntimeError as e:
             logger.error(f"Runner 执行失败: {e}")
@@ -495,6 +496,19 @@ class Orchestrator:
 
         return failed_groups, untestable_failures
 
+    @staticmethod
+    def _get_project_headers(catalog: InterfaceCatalog) -> dict[str, str]:
+        """从 catalog 中提取接口名 → 头文件 basename 的精确映射。
+
+        用于 auto_fixer 根据测试文件名反推需要的头文件。
+        """
+        mapping: dict[str, str] = {}
+        for iface in catalog.interfaces:
+            fpath = getattr(iface, "file", "")
+            if fpath and fpath.endswith(".h"):
+                mapping[iface.name] = os.path.basename(fpath)
+        return mapping
+
     def _detect_and_purge_stale(
         self,
         issues: list[dict],
@@ -601,7 +615,7 @@ class Orchestrator:
             structural=structural, project_path=self.project_path,
         )
         merge_test_files(all_test_files, fix_files)
-        fixed = auto_fix_test_dir(self.output_dir)
+        fixed = auto_fix_test_dir(self.output_dir, self._project_headers)
         if fixed:
             logger.info(f"[AutoFix] 修正 {len(fixed)} 个文件: {', '.join(fixed)}")
         return len(fix_files)

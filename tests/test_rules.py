@@ -137,3 +137,35 @@ class TestFixShellFunctions:
         src = '#!/bin/bash\nsource "$(dirname "$0")/../lib/lib_test.sh"\ntest_end\n'
         result = fix_sh_file(src)
         assert result.count('lib_test.sh') == 1
+
+
+class TestFixProjectHeaders:
+    """_fix_project_headers: 替换 LLM 瞎编的不存在头文件"""
+
+    def test_replace_nonexistent_header(self):
+        """不存在的头文件 → 接口对应的精确头文件"""
+        src = '#include "attributes.h"\n#include <stdio.h>\n'
+        headers = {"attr_copy_fd": "libattr.h", "attr_set": "libattr.h"}
+        result = fix_c_file(src, "test_attr_copy_fd_fun.001.c", headers)
+        assert '#include "libattr.h"' in result
+        assert "attributes.h" not in result
+
+    def test_preserve_existing_project_header(self):
+        """已存在的项目头文件不应被替换"""
+        src = '#include "libattr.h"\n'
+        headers = {"attr_set": "libattr.h"}
+        result = fix_c_file(src, "test_attr_set_fun.001.c", headers)
+        assert '#include "libattr.h"' in result
+
+    def test_preserve_system_headers(self):
+        """系统头文件不应被替换"""
+        src = '#include <stdio.h>\n#include <stdlib.h>\n'
+        headers = {"attr_set": "libattr.h"}
+        result = fix_c_file(src, "test_attr_set_fun.001.c", headers)
+        assert "libattr.h" not in result or '#include "../lib/lib_test.h"' in result
+
+    def test_no_project_headers_noop(self):
+        """未传 project_headers 时不做任何替换"""
+        src = '#include "attributes.h"\n'
+        result = fix_c_file(src)
+        assert "attributes.h" in result
