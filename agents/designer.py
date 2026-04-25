@@ -473,7 +473,29 @@ class DesignerAgent(BaseAgent):
         if is_cli:
             cmd = primary.command or primary.name
             usage = primary.usage or ""
-            cli_block = f"""\n## CLI Testing Strategy\n\nThis is a **command-line tool** `{cmd}`. Tests must use **Shell scripts (.sh)**.\nUsage: {usage}\n\nKey points:\n- Test each option in this group at least once\n- Verify exit codes and stdout/stderr\n- Use temporary files, clean up after test\n"""
+            if usage:
+                cli_block = (
+                    f"\n## CLI Testing Strategy\n\n"
+                    f"This is a **command-line tool** `{cmd}`. "
+                    f"Tests must use **Shell scripts (.sh)**.\n\n"
+                    f"### Actual Help Output (from `{cmd} --help`)\n"
+                    f"```\n{usage}\n```\n\n"
+                    f"**IMPORTANT**: Only use flags/options shown above. "
+                    f"Do NOT assume any flag exists if it is not listed.\n"
+                    f"- `-q` (quiet) typically only suppresses headers, "
+                    f"the value/data is still printed to stdout\n"
+                    f"- Test each option in this group; "
+                    f"verify exit codes and stdout/stderr\n"
+                )
+            else:
+                cli_block = (
+                    f"\n## CLI Testing Strategy\n\n"
+                    f"This is a **command-line tool** `{cmd}`. "
+                    f"Tests must use **Shell scripts (.sh)**.\n"
+                    f"- Test each option in this group at least once\n"
+                    f"- Verify exit codes and stdout/stderr\n"
+                    f"- Use temporary files, clean up after test\n"
+                )
 
         # API context
         api_context = ""

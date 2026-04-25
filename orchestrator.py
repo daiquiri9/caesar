@@ -18,6 +18,7 @@ from agents.designer import DesignerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
+    INTERFACE_TYPE_CLI,
     PHASE_COMPLETED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
@@ -169,6 +170,7 @@ class Orchestrator:
 
         structural = self.state.load_structural()
         self._project_headers = self._get_project_headers(catalog)
+        self._populate_cli_help(catalog)
         completed_groups = set(state.get("completed_groups", []))
         all_test_files = state.get("test_files", [])
 
@@ -508,6 +510,32 @@ class Orchestrator:
             if fpath and fpath.endswith(".h"):
                 mapping[iface.name] = os.path.basename(fpath)
         return mapping
+
+    def _populate_cli_help(self, catalog: InterfaceCatalog):
+        """对 CLI 接口在容器里执行 command --help，填充 usage 字段。
+
+        让 Designer prompt 包含实际的帮助文本，避免 LLM 瞎猜 flag。
+        """
+        cli_ifaces = [
+            i for i in catalog.interfaces
+            if i.type == INTERFACE_TYPE_CLI and not i.usage
+        ]
+        if not cli_ifaces:
+            return
+
+        for iface in cli_ifaces:
+            cmd = iface.command or iface.name
+            result = self.runner.docker.run_command_in_container(
+                self.output_dir,
+                f"{cmd} --help 2>&1 || {cmd} -h 2>&1 || true",
+                timeout=10,
+            )
+            help_text = result.stdout.strip()
+            if help_text:
+                iface.usage = help_text
+                logger.info(f"[CLI-Help] {cmd}: {len(help_text)} chars")
+            else:
+                logger.warning(f"[CLI-Help] {cmd}: 未获取到帮助文本")
 
     def _detect_and_purge_stale(
         self,
