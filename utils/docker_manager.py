@@ -13,7 +13,8 @@ import time
 
 from constants import (
     BUILD_SYSTEM_MACRO_OVERRIDES,
-    SEGFAULT_PRELOAD,
+    CRASH_DIAG_CFLAGS,
+    CRASH_DIAG_ENV,
     SYS_HEADER_DIRS,
     TEST_DIR_EXCLUDE_PATTERNS,
     TEST_LIB_DIR_NAME,
@@ -771,7 +772,7 @@ echo "OE_SOURCE_READY=$DEST"
                 if coverage_mode and coverage_src_files:
                     cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
                     compile_cmd = (
-                        f"clang {cov_flags} -o {basename} {filename} "
+                        f"clang {cov_flags} {CRASH_DIAG_CFLAGS} -o {basename} {filename} "
                         f"${cov_obj_var} "
                         f"{include_flags} "
                         f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags}"
@@ -780,7 +781,7 @@ echo "OE_SOURCE_READY=$DEST"
                         f"if [ $_COV_BUILD_OK -eq 1 ]; then "
                         f"(({compile_cmd} 2>&1) && "
                         f"(LLVM_PROFILE_FILE={basename}.profraw "
-                        f"{SEGFAULT_PRELOAD} "
+                        f"{CRASH_DIAG_ENV} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1; "
                         f"_cov_exit=$?; "
                         f"llvm-profdata merge -sparse {basename}.profraw "
@@ -796,13 +797,13 @@ echo "OE_SOURCE_READY=$DEST"
                     )
                     # 回退的标准编译
                     std_compile = (
-                        f"clang -o {basename} {filename} "
+                        f"clang {CRASH_DIAG_CFLAGS} -o {basename} {filename} "
                         f"{include_flags} "
                         f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags} $_DYN_LIBS"
                     )
                     parts.append(
                         f"({std_compile} 2>&1 && "
-                        f"{SEGFAULT_PRELOAD} "
+                        f"{CRASH_DIAG_ENV} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                         f"echo '{self._MARKER_END} {filename}' $?; "
                         f"fi"
@@ -810,7 +811,7 @@ echo "OE_SOURCE_READY=$DEST"
                 else:
                     # 标准模式：链接 .so
                     compile_cmd = (
-                        f"clang -o {basename} {filename} "
+                        f"clang {CRASH_DIAG_CFLAGS} -o {basename} {filename} "
                         f"{include_flags} "
                         f"-Wall -Wno-error -Wno-deprecated-declarations -lpthread {link_flags} $_DYN_LIBS"
                     )
@@ -818,7 +819,7 @@ echo "OE_SOURCE_READY=$DEST"
                         f"({compile_cmd} 2>&1 || "
                         f"(clang -fsyntax-only -fixit {filename} {include_flags} 2>/dev/null && "
                         f"{compile_cmd} 2>&1) && "
-                        f"{SEGFAULT_PRELOAD} "
+                        f"{CRASH_DIAG_ENV} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                         f"echo '{self._MARKER_END} {filename}' $?"
                     )

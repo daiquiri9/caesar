@@ -594,6 +594,16 @@ class DesignerAgent(BaseAgent):
             user_message += f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n\n"
             logger.info(f"[Designer] 注入 {len(api_knowledge)} 条已知问题到生成 prompt")
 
+        # Phase 2 也注入 CLI help 文本，防止 LLM 幻觉不存在的 flag
+        if interface.type == INTERFACE_TYPE_CLI and interface.usage:
+            cmd = interface.command or interface.name
+            user_message += (
+                f"\n## CLI Help Output (from `{cmd} --help`)\n"
+                f"```\n{interface.usage}\n```\n\n"
+                f"**IMPORTANT**: Only use flags/options shown above. "
+                f"Do NOT assume any flag exists if it is not listed.\n"
+            )
+
         header_hint = ""
         hint = self._resolve_header_hint(interface=interface)
         if hint:

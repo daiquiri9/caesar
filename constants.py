@@ -32,8 +32,13 @@ INTERFACE_TYPE_CLI = "cli"
 GROUP_TYPE_CLI_OPTIONS = "cli_options"
 GROUP_TYPE_API_LIFECYCLE = "api_lifecycle"
 
-# 容器内 C 测试崩溃时自动打印堆栈
-SEGFAULT_PRELOAD = "LD_PRELOAD=/lib64/libSegFault.so"
+# 容器内 C 测试崩溃诊断环境变量
+# LIBC_FATAL_STDERR_=1: glibc 自检错误(double-free/stack-smash)输出到 stderr
+# 纯 SIGSEGV 由 lib_test.h 中的 signal handler 捕获并打印 backtrace
+CRASH_DIAG_ENV = "LIBC_FATAL_STDERR_=1"
+
+# 编译时启用 -rdynamic，让 backtrace_symbols 能解析函数名
+CRASH_DIAG_CFLAGS = "-rdynamic"
 
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
