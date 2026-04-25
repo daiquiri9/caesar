@@ -3,7 +3,7 @@
 不依赖 LLM 或 Runner：只测试纯逻辑映射。
 """
 
-import os
+
 import tempfile
 
 from models import InterfaceGroup, InterfaceInfo
@@ -40,7 +40,7 @@ class TestMapFailuresToGroups:
     def test_basic_mapping(self):
         groups = [_make_group("attr_crud", ["attr_set", "attr_get"])]
         failures = [_make_failure("test_attr_crud_fun.001.c")]
-        failed, untestable = self.orch._map_failures_to_groups(failures, groups)
+        failed, _untestable = self.orch._map_failures_to_groups(failures, groups)
         assert failed == {"attr_crud"}
 
     def test_multiple_groups(self):
@@ -52,14 +52,14 @@ class TestMapFailuresToGroups:
             _make_failure("test_attr_crud_fun.001.c"),
             _make_failure("test_cap_ops_fun.001.c"),
         ]
-        failed, untestable = self.orch._map_failures_to_groups(failures, groups)
+        failed, _untestable = self.orch._map_failures_to_groups(failures, groups)
         assert failed == {"attr_crud", "cap_ops"}
 
     def test_unmatched_failure_ignored(self):
         """不属于任何组的失败应被忽略"""
         groups = [_make_group("attr_crud", ["attr_set"])]
         failures = [_make_failure("test_unknown_fun.001.c")]
-        failed, untestable = self.orch._map_failures_to_groups(failures, groups)
+        failed, _untestable = self.orch._map_failures_to_groups(failures, groups)
         assert failed == set()
 
     def test_undefined_reference_filtered(self):
@@ -70,6 +70,6 @@ class TestMapFailuresToGroups:
             error="compile_error",
             detail="undefined reference to `some_internal_symbol`",
         )]
-        failed, untestable = self.orch._map_failures_to_groups(failures, groups)
+        failed, _untestable = self.orch._map_failures_to_groups(failures, groups)
         # undefined reference to group's own interface → 标记为不可测
         assert isinstance(failed, set)

@@ -303,8 +303,3 @@ class RunnerAgent(BaseAgent):
         else:
             return f"执行失败 ({filename}, exit={failure.get('exit_code', -1)}): {raw}"
 
-    def rebuild_image(self):
-        """强制重新构建镜像（例如依赖变化后）"""
-        self._image_ready = False
-        # 清理旧镜像
-        self.docker.cleanup()

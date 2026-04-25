@@ -28,6 +28,13 @@ ACTIVE_CATEGORIES = ["fun"]
 INTERFACE_TYPE_API = "api"
 INTERFACE_TYPE_CLI = "cli"
 
+# 分组类型
+GROUP_TYPE_CLI_OPTIONS = "cli_options"
+GROUP_TYPE_API_LIFECYCLE = "api_lifecycle"
+
+# 容器内 C 测试崩溃时自动打印堆栈
+SEGFAULT_PRELOAD = "LD_PRELOAD=/lib64/libSegFault.so"
+
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
 

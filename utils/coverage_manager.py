@@ -110,9 +110,8 @@ class CoverageManager:
         iface_test_files = []
         for tf in all_test_files:
             fn = tf["filename"]
-            if fn.startswith(f"test_{safe_name}_"):
-                iface_test_files.append(tf)
-            elif group_safe and fn.startswith(f"test_{group_safe}_"):
+            if fn.startswith(f"test_{safe_name}_") or (
+                    group_safe and fn.startswith(f"test_{group_safe}_")):
                 iface_test_files.append(tf)
 
         if group_safe and group_safe != safe_name:

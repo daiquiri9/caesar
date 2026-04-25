@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 
-from constants import INTERFACE_TYPE_CLI, render_template
+from constants import GROUP_TYPE_API_LIFECYCLE, GROUP_TYPE_CLI_OPTIONS, INTERFACE_TYPE_CLI, render_template
 from models import InterfaceCatalog, InterfaceGroup, InterfaceInfo
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,7 @@ def group_cli_interfaces(
         return [InterfaceGroup(
             name=cli_iface.name,
             interfaces=[cli_iface],
-            group_type="cli_options",
+            group_type=GROUP_TYPE_CLI_OPTIONS,
             description=f"All tests for {cli_iface.name}",
         )]
 
@@ -92,7 +92,7 @@ def group_cli_interfaces(
         return [InterfaceGroup(
             name=cli_iface.name,
             interfaces=[cli_iface],
-            group_type="cli_options",
+            group_type=GROUP_TYPE_CLI_OPTIONS,
             description=f"All tests for {cli_iface.name}",
             options=options,
         )]
@@ -122,7 +122,7 @@ def group_cli_interfaces(
             groups.append(InterfaceGroup(
                 name=f"{cli_iface.name}_{g_name}",
                 interfaces=[cli_iface],
-                group_type="cli_options",
+                group_type=GROUP_TYPE_CLI_OPTIONS,
                 description=g_desc,
                 options=g_options,
             ))
@@ -144,7 +144,7 @@ def group_cli_interfaces(
             groups.append(InterfaceGroup(
                 name=f"{cli_iface.name}_misc",
                 interfaces=[cli_iface],
-                group_type="cli_options",
+                group_type=GROUP_TYPE_CLI_OPTIONS,
                 description="Uncovered options",
                 options=uncovered,
             ))
@@ -196,7 +196,7 @@ def group_api_interfaces(
             groups.append(InterfaceGroup(
                 name=prefix,
                 interfaces=ifaces,
-                group_type="api_lifecycle",
+                group_type=GROUP_TYPE_API_LIFECYCLE,
                 description=f"Prefix cluster: {prefix}_*",
             ))
             used.update(members)
@@ -230,7 +230,7 @@ def group_api_interfaces(
             groups.append(InterfaceGroup(
                 name=f"{base}_path_crud",
                 interfaces=ifaces,
-                group_type="api_lifecycle",
+                group_type=GROUP_TYPE_API_LIFECYCLE,
                 description=f"Path-based CRUD for {base}",
                 lifecycle=lifecycle,
             ))
@@ -242,7 +242,7 @@ def group_api_interfaces(
             groups.append(InterfaceGroup(
                 name=f"{base}_fd_crud",
                 interfaces=ifaces,
-                group_type="api_lifecycle",
+                group_type=GROUP_TYPE_API_LIFECYCLE,
                 description=f"FD-based CRUD for {base}",
                 lifecycle=lifecycle,
             ))
@@ -257,7 +257,7 @@ def group_api_interfaces(
             groups.append(InterfaceGroup(
                 name=f"{base}_pair",
                 interfaces=[by_name[base], by_name[name]],
-                group_type="api_lifecycle",
+                group_type=GROUP_TYPE_API_LIFECYCLE,
                 description=f"Path/FD pair: {base} + {name}",
             ))
             paired.update([base, name])
@@ -269,7 +269,7 @@ def group_api_interfaces(
             groups.append(InterfaceGroup(
                 name=name,
                 interfaces=[by_name[name]],
-                group_type="api_lifecycle",
+                group_type=GROUP_TYPE_API_LIFECYCLE,
                 description=f"Standalone API: {name}",
             ))
 

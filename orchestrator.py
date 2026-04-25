@@ -32,7 +32,7 @@ from knowledge import (
     save_knowledge,
 )
 from llm_client import LLMClient
-from models import InterfaceCatalog, InterfaceGroup, InterfaceInfo
+from models import InterfaceCatalog, InterfaceGroup
 from utils.coverage_manager import CoverageManager, merge_test_files
 from utils.report import (
     format_report_text,

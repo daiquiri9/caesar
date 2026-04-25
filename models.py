@@ -15,7 +15,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from dataclasses import fields as dc_fields
 
-from constants import INTERFACE_TYPE_API
+from constants import GROUP_TYPE_CLI_OPTIONS, INTERFACE_TYPE_API
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ class InterfaceGroup:
     """
     name: str                                 # 组名如 "symlink_handling"
     interfaces: list[InterfaceInfo] = field(default_factory=list)
-    group_type: str = "cli_options"            # "cli_options" | "api_lifecycle"
+    group_type: str = GROUP_TYPE_CLI_OPTIONS
     description: str = ""                      # 分组说明
     lifecycle: str = ""                        # 依赖顺序描述
     options: list[dict] = field(default_factory=list)  # CLI 专用: 本组覆盖的选项
@@ -160,7 +160,7 @@ class InterfaceGroup:
         return cls(
             name=d.get("name", ""),
             interfaces=[InterfaceInfo.from_dict(i) for i in d.get("interfaces", [])],
-            group_type=d.get("group_type", "cli_options"),
+            group_type=d.get("group_type", GROUP_TYPE_CLI_OPTIONS),
             description=d.get("description", ""),
             lifecycle=d.get("lifecycle", ""),
             options=d.get("options", []),

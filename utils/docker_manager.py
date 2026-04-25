@@ -13,6 +13,7 @@ import time
 
 from constants import (
     BUILD_SYSTEM_MACRO_OVERRIDES,
+    SEGFAULT_PRELOAD,
     SYS_HEADER_DIRS,
     TEST_DIR_EXCLUDE_PATTERNS,
     TEST_LIB_DIR_NAME,
@@ -779,7 +780,7 @@ echo "OE_SOURCE_READY=$DEST"
                         f"if [ $_COV_BUILD_OK -eq 1 ]; then "
                         f"(({compile_cmd} 2>&1) && "
                         f"(LLVM_PROFILE_FILE={basename}.profraw "
-                        f"LD_PRELOAD=/lib64/libSegFault.so "
+                        f"{SEGFAULT_PRELOAD} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1; "
                         f"_cov_exit=$?; "
                         f"llvm-profdata merge -sparse {basename}.profraw "
@@ -801,7 +802,7 @@ echo "OE_SOURCE_READY=$DEST"
                     )
                     parts.append(
                         f"({std_compile} 2>&1 && "
-                        f"LD_PRELOAD=/lib64/libSegFault.so "
+                        f"{SEGFAULT_PRELOAD} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                         f"echo '{self._MARKER_END} {filename}' $?; "
                         f"fi"
@@ -817,7 +818,7 @@ echo "OE_SOURCE_READY=$DEST"
                         f"({compile_cmd} 2>&1 || "
                         f"(clang -fsyntax-only -fixit {filename} {include_flags} 2>/dev/null && "
                         f"{compile_cmd} 2>&1) && "
-                        f"LD_PRELOAD=/lib64/libSegFault.so "
+                        f"{SEGFAULT_PRELOAD} "
                         f"timeout {TIMEOUT_TEST_EXEC} ./{basename} 2>&1); "
                         f"echo '{self._MARKER_END} {filename}' $?"
                     )

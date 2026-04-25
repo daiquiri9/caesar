@@ -23,6 +23,7 @@ from agents.base import BaseAgent
 from constants import (
     ACTIVE_CATEGORIES,
     DEFAULT_CONCURRENCY,
+    GROUP_TYPE_CLI_OPTIONS,
     INTERFACE_TYPE_API,
     INTERFACE_TYPE_CLI,
     TEST_CATEGORIES,
@@ -364,7 +365,7 @@ class DesignerAgent(BaseAgent):
         # 选一个代表接口（用于 _generate_code 的签名/类型判断）
         primary = group.interfaces[0]
         safe_name = sanitize_name(group.name)
-        is_cli = group.group_type == "cli_options"
+        is_cli = group.group_type == GROUP_TYPE_CLI_OPTIONS
 
         logger.info(
             f"[Designer] 分组生成: {group.name} "
@@ -437,7 +438,7 @@ class DesignerAgent(BaseAgent):
         category: str,
     ) -> str:
         """为分组生成文本测试设计"""
-        is_cli = group.group_type == "cli_options"
+        is_cli = group.group_type == GROUP_TYPE_CLI_OPTIONS
         primary = group.interfaces[0]
         safe_name = sanitize_name(group.name)
         cat_desc = TEST_CATEGORIES
@@ -482,8 +483,6 @@ class DesignerAgent(BaseAgent):
                     f"```\n{usage}\n```\n\n"
                     f"**IMPORTANT**: Only use flags/options shown above. "
                     f"Do NOT assume any flag exists if it is not listed.\n"
-                    f"- `-q` (quiet) typically only suppresses headers, "
-                    f"the value/data is still printed to stdout\n"
                     f"- Test each option in this group; "
                     f"verify exit codes and stdout/stderr\n"
                 )
