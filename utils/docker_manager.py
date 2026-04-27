@@ -12,7 +12,9 @@ import subprocess
 import time
 
 from constants import (
+    ASAN_FLAGS,
     BUILD_SYSTEM_MACRO_OVERRIDES,
+    COVERAGE_FLAGS,
     CRASH_DIAG_CFLAGS,
     CRASH_DIAG_ENV,
     SYS_HEADER_DIRS,
@@ -545,7 +547,7 @@ class DockerManager:
         if result.returncode != 0:
             raise RuntimeError(
                 f"源码准备失败 (exit={result.returncode}): {package_name}\n"
-                f"{result.stderr[:1000]}"
+                f"{result.stderr}"
             )
 
         # 解析输出，取 OE_SOURCE_READY 行
@@ -641,8 +643,8 @@ rpmbuild -bp --define '_topdir /root/rpmbuild' "$SPEC"
 #       ./configure 已经完成，config.h 存在，coverage 阶段从零 clang 编译
 echo ">>> rpmbuild -bc (CC=clang, coverage flags) ..."
 CC=clang CXX=clang++ \
-  CFLAGS='-fprofile-instr-generate -fcoverage-mapping -fsanitize=address -fno-omit-frame-pointer -g -O0' \
-  CXXFLAGS='-fprofile-instr-generate -fcoverage-mapping -fsanitize=address -fno-omit-frame-pointer -g -O0' \
+  CFLAGS='{COVERAGE_FLAGS} {ASAN_FLAGS} -g -O0' \
+  CXXFLAGS='{COVERAGE_FLAGS} {ASAN_FLAGS} -g -O0' \
   rpmbuild -bc --short-circuit --nocheck --define '_topdir /root/rpmbuild' "$SPEC" || true
 
 
@@ -716,7 +718,7 @@ echo "OE_SOURCE_READY=$DEST"
             else:
                 proj_dir = os.path.dirname(src)
 
-            cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
+            cov_flags = COVERAGE_FLAGS
             cov_obj_var = "_COV_OBJS"
 
             parts.append("# ── 覆盖率构建：在项目目录内编译带仪测码的目标文件 ──")
@@ -770,7 +772,7 @@ echo "OE_SOURCE_READY=$DEST"
                 )
                 # 覆盖率模式：链接已仪测的 .o 文件
                 if coverage_mode and coverage_src_files:
-                    cov_flags = "-fprofile-instr-generate -fcoverage-mapping"
+                    cov_flags = COVERAGE_FLAGS
                     compile_cmd = (
                         f"clang {cov_flags} {CRASH_DIAG_CFLAGS} -o {basename} {filename} "
                         f"${cov_obj_var} "

@@ -44,6 +44,9 @@ CRASH_DIAG_ENV = f"LIBC_FATAL_STDERR_=1 ASAN_OPTIONS={ASAN_OPTIONS}"
 # -fsanitize=address: Clang 默认静态链接 ASan runtime
 CRASH_DIAG_CFLAGS = f"-rdynamic {ASAN_FLAGS}"
 
+# 覆盖率仪测编译 flags（Clang 专属）
+COVERAGE_FLAGS = "-fprofile-instr-generate -fcoverage-mapping"
+
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}
 
