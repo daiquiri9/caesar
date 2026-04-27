@@ -163,6 +163,7 @@ def generate_run_report_from_summary(run_result: dict) -> dict:
         "failed": failed,
         "pass_rate": f"{passed / total * 100:.1f}%" if total > 0 else "N/A",
         "failures": run_result.get("failures", []),
+        "untestable_dropped": run_result.get("untestable_dropped", []),
     }
 
 
@@ -218,6 +219,18 @@ def format_report_text(coverage: dict, run_report: dict | None = None) -> str:
                 if f.get("error"):
                     for err_line in f["error"].split("\n")[:3]:
                         lines.append(f"      {err_line}")
+
+        untestable = run_report.get("untestable_dropped", [])
+        if untestable:
+            lines.append("")
+            lines.append("=" * 40)
+            lines.append(f"⚠️  放弃测试项 (不可测,需人工确认): {len(untestable)} 个")
+            for u in untestable:
+                file_name = u.get("filename", "unknown")
+                phase = u.get("phase", "unknown")
+                err_head = (u.get("error") or "未知错误").split('\n')[0][:80]
+                lines.append(f"  - {file_name} [{phase}]")
+                lines.append(f"    放弃原因: {err_head}")
 
     lines.append("")
     lines.append("=" * 60)

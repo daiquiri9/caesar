@@ -446,6 +446,7 @@ class Orchestrator:
             run_result["failures"] = failures
             run_result["failed"] = len(failures)
             run_result["total"] -= len(untestable_failures)
+            run_result["untestable_dropped"] = untestable_failures
 
         if not failures:
             return True, run_result, [], set()
