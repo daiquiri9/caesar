@@ -114,7 +114,7 @@ TEST_FILE_PREFIX = "test_"
 DOCKER_BASE_PACKAGES = frozenset({
     "clang", "llvm", "make", "cmake", "autoconf", "automake",
     "libtool", "bison", "flex", "pkg-config", "openssl-devel",
-    "zlib-devel",
+    "zlib-devel", "util-linux",
 })
 
 # 项目源码头文件可能用 EXPORT 等构建系统宏（用于 .so 可见性），
