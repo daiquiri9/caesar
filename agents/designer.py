@@ -32,9 +32,9 @@ from constants import (
     extract_category_from_filename,
     extract_interface_from_filename,
     load_skill_guide,
+    make_test_prefix,
     render_template,
     sanitize_name,
-    test_file_prefix,
 )
 from coverage import find_source_file
 from knowledge import load_knowledge, query_knowledge
@@ -358,7 +358,8 @@ class DesignerAgent(BaseAgent):
         self._project_path = project_path or ""
         os.makedirs(output_dir, exist_ok=True)
 
-        # 注册白名单
+        # 注册白名单（包括分组名和组内各接口名）
+        self._valid_interfaces.add(sanitize_name(group.name))
         for iface in group.interfaces:
             self._valid_interfaces.add(sanitize_name(iface.name))
 
@@ -395,11 +396,13 @@ class DesignerAgent(BaseAgent):
                         f"[Designer] 分组代码生成失败: {group.name}/{cat}"
                     )
                     # 至少写文本
-                    tc_id = f"test_{safe_name}_{cat}.001"
+                    iface_type = INTERFACE_TYPE_CLI if is_cli else "api"
+                    tc_id = make_test_prefix(safe_name, cat, iface_type) + ".001"
                     ext = "sh" if is_cli else "c"
                     written = self._write_test_files(
                         [{"id": tc_id, "category": cat,
-                          "interface": primary.name,
+                          "interface": group.name,
+                          "iface_type": iface_type,
                           "text_content": text_content,
                           "code_content": "", "code_type": ext}],
                         output_dir,
@@ -417,7 +420,8 @@ class DesignerAgent(BaseAgent):
                     if not tc.get("text_content"):
                         tc["text_content"] = text_content
                     tc["category"] = cat
-                    tc["interface"] = primary.name
+                    tc["interface"] = group.name
+                    tc["iface_type"] = INTERFACE_TYPE_CLI if is_cli else "api"
 
                 written = self._write_test_files(test_cases, output_dir)
                 all_written.extend(written)
@@ -604,6 +608,16 @@ class DesignerAgent(BaseAgent):
                 f"Do NOT assume any flag exists if it is not listed.\n"
             )
 
+        # manpage 注入（提供选项的详细语义说明，补充 --help 不够详尽的部分）
+        if interface.type == INTERFACE_TYPE_CLI and interface.manpage:
+            cmd = interface.command or interface.name
+            user_message += (
+                f"\n## Man Page (from `man {cmd}`)\n"
+                f"```\n{interface.manpage}\n```\n\n"
+                f"**Use the man page above to understand the precise semantics "
+                f"of each option. Do NOT guess option behavior.**\n"
+            )
+
         header_hint = ""
         hint = self._resolve_header_hint(interface=interface)
         if hint:
@@ -615,7 +629,7 @@ class DesignerAgent(BaseAgent):
 2. API/库函数测试使用 C 代码 (.c)
 3. C 代码必须 `#include "../lib/lib_test.h"`，使用 TEST_ASSERT(cond, msg)、TEST_START(name)、TEST_END() 宏，不要自己定义这些宏
 4. Shell 脚本必须 `source "$(dirname "$0")/../lib/lib_test.sh"`，使用 test_start、assert_eq、assert_succ、assert_fail、test_end 函数
-5. 用例编号: test_{safe_name}_{category}.001
+5. 用例编号: 使用 test_api_ 或 test_cli_ 前缀 + 接口名 + 类别
 6. 必须覆盖上面测试设计方案中列出的所有测试点
 7. 每个测试点对应设计方案中的一个步骤{header_hint}
 """
@@ -633,7 +647,7 @@ class DesignerAgent(BaseAgent):
 {{
   "test_cases": [
     {{
-      "id": "test_{safe_name}_{category}.001",
+      "id": "test_{'cli' if is_cli else 'api'}_{safe_name}_{category}.001",
       "category": "{category}",
       "interface": "{iface_name}",
       "description": "{cat_desc.get(category, category)}",
@@ -865,7 +879,8 @@ class DesignerAgent(BaseAgent):
                     f"不在合法接口列表中（LLM 幻觉）"
                 )
                 continue
-            tc_id = test_file_prefix(safe_name, category) + f".{seq:03d}"
+            iface_type = tc.get("iface_type", "")
+            tc_id = make_test_prefix(safe_name, category, iface_type) + f".{seq:03d}"
 
             # 写入文本用例
             md_filename = f"{tc_id}.md"

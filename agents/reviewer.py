@@ -22,8 +22,8 @@ from constants import (
     TIMEOUT_SHELL_SYNTAX,
     TIMEOUT_SHELLCHECK,
     extract_interface_from_filename,
+    make_test_prefix,
     sanitize_name,
-    test_file_prefix,
 )
 from knowledge import KNOWLEDGE_CODE_MATCHERS, load_knowledge, query_knowledge
 from llm_client import LLMClient
@@ -124,7 +124,7 @@ class ReviewerAgent(BaseAgent):
 
             for cat in ACTIVE_CATEGORIES:
                 # 检查是否存在该接口+类型的测试文件
-                prefix = test_file_prefix(safe_name, cat)
+                prefix = make_test_prefix(safe_name, cat, iface.type)
                 has_code = any(
                     f.startswith(prefix) and f.endswith((".c", ".sh"))
                     for f in test_files

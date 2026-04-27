@@ -182,19 +182,25 @@ def sanitize_name(name: str) -> str:
     return s or "unknown"
 
 
-def test_file_prefix(safe_name: str, category: str) -> str:
+def make_test_prefix(safe_name: str, category: str, iface_type: str = "") -> str:
     """生成测试文件名前缀
 
-    例: test_file_prefix("cap_init", "fun") -> "test_cap_init_fun"
+    iface_type == "cli" → test_cli_{safe_name}_{category}
+    其他              → test_api_{safe_name}_{category}
+
+    例: make_test_prefix("cap_init", "fun")        -> "test_api_cap_init_fun"
+        make_test_prefix("attr", "fun", "cli")     -> "test_cli_attr_fun"
     """
-    return f"test_{safe_name}_{category}"
+    kind = "cli" if iface_type == INTERFACE_TYPE_CLI else "api"
+    return f"test_{kind}_{safe_name}_{category}"
 
 
 def extract_interface_from_filename(filename: str) -> str:
     """从测试文件名提取目标接口名
 
-    test_cap_set_flag_fun.001.c → cap_set_flag
-    test_cap_init_abn.001.sh → cap_init
+    test_api_cap_set_flag_fun.001.c → cap_set_flag
+    test_cli_attr_fun.001.sh        → attr
+    test_cap_init_abn.001.sh        → cap_init  (兼容旧格式)
     """
     base = filename
     # 去扩展名
@@ -211,6 +217,9 @@ def extract_interface_from_filename(filename: str) -> str:
     # 去 test_ 前缀
     if base.startswith("test_"):
         base = base[5:]
+    # 去 api_ / cli_ 类型层（新格式）
+    if base.startswith("api_") or base.startswith("cli_"):
+        base = base[4:]
     return base
 
 

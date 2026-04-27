@@ -95,6 +95,7 @@ class InterfaceInfo:
     options: list[dict] = field(default_factory=list)      # [{"flag": "-n", "long": "--name", "arg": "name", "desc": "..."}]
     subcommands: list[str] = field(default_factory=list)   # 子命令列表
     usage: str = ""             # 用法摘要
+    manpage: str = ""           # man page 内容（CLI 专用）
     # Analyzer 扫描填充
     existing_coverage: dict | None = None  # 自带测试覆盖信息
 
@@ -112,6 +113,7 @@ class InterfaceInfo:
             options=d.get("options", []),
             subcommands=d.get("subcommands", []),
             usage=d.get("usage", ""),
+            manpage=d.get("manpage", ""),
             existing_coverage=d.get("existing_coverage"),
         )
 

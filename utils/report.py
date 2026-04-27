@@ -13,8 +13,8 @@ from constants import (
     INTERFACE_TYPE_API,
     INTERFACE_TYPE_CLI,
     TEST_CATEGORIES,
+    make_test_prefix,
     sanitize_name,
-    test_file_prefix,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,8 +47,9 @@ def generate_coverage_report(interfaces: dict, test_files: list[str]) -> dict:
         iface_name = iface.get("name", "unknown")
         safe_name = sanitize_name(iface_name)
 
+        iface_type = iface.get("type", "")
         has_cats = {
-            cat: any(f"{test_file_prefix(safe_name, cat)}." in f for f in test_files)
+            cat: any(f"{make_test_prefix(safe_name, cat, iface_type)}." in f for f in test_files)
             for cat in ACTIVE_CATEGORIES
         }
 

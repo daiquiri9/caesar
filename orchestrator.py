@@ -543,6 +543,17 @@ class Orchestrator:
             else:
                 logger.warning(f"[CLI-Help] {cmd}: 未获取到帮助文本")
 
+            # 同时捕获 man page（提供更详尽的选项语义说明）
+            man_result = self.runner.docker.run_command_in_container(
+                self.output_dir,
+                f"man {cmd} 2>/dev/null | col -bx || true",
+                timeout=10,
+            )
+            man_text = man_result.stdout.strip()
+            if man_text and len(man_text) > 50:
+                iface.manpage = man_text
+                logger.info(f"[CLI-Man] {cmd}: {len(man_text)} chars")
+
     def _detect_and_purge_stale(
         self,
         issues: list[dict],
