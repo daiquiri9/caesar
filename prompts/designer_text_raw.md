@@ -18,7 +18,7 @@ Given the group specification, produce a well-structured **text test case** (mar
 
 1. Design test points that cover **ALL** listed options/interfaces in this group.
 2. Each option or interface MUST be exercised in at least one test point.
-3. Test case ID: test_{{SAFE_NAME}}_{{CATEGORY}}.001
+3. Test case ID: test_{{IFACE_TYPE}}_{{SAFE_NAME}}_{{CATEGORY}}.001
 4. Only return markdown text, no code.
 5. For API lifecycle groups, test in dependency order: {{LIFECYCLE}}
 

@@ -245,9 +245,11 @@ class DesignerAgent(BaseAgent):
             tf["filename"] for tf in existing if tf["filename"].startswith(f"test_{safe_name}_")
         ) or "none"
 
+        iface_type = "cli" if iface.type == INTERFACE_TYPE_CLI else "api"
         user_message = render_template(
             self._sup_text_prompt,
             IFACE_NAME=iface_name,
+            IFACE_TYPE=iface_type,
             SAFE_NAME=safe_name,
             CATEGORY=TEST_CATEGORY_KEYS[0],
             EXISTING_FILES=existing_files_text,
@@ -530,6 +532,7 @@ class DesignerAgent(BaseAgent):
             CATEGORY=category,
             CATEGORY_DESC=cat_desc.get(category, category),
             LIFECYCLE=group.lifecycle or "N/A",
+            IFACE_TYPE="cli" if is_cli else "api",
             # TEXT_COMMON 中引用的占位符
             IFACE_NAME=group.name,
             IFACE_TEXT=interfaces_text,

@@ -8,7 +8,7 @@
 Your output must follow this markdown structure:
 
 ```markdown
-# Test Case: test_{{SAFE_NAME}}_{{CATEGORY}}.NNN
+# Test Case: test_{{IFACE_TYPE}}_{{SAFE_NAME}}_{{CATEGORY}}.NNN
 
 ## Test Objective
 [What is being tested and why]

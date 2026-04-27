@@ -178,7 +178,7 @@ def extract_knowledge(
                     # 使用原始错误消息的第一行（更具诊断价值）
                     if lesson_template is None:
                         first_line = text.strip().split('\n')[0].strip()
-                        lesson = first_line[:200] if first_line else f"{pattern_name} 错误"
+                        lesson = first_line if first_line else f"{pattern_name} 错误"
                     else:
                         lesson = lesson_template
                     new_entries.append({
