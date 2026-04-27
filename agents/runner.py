@@ -86,7 +86,14 @@ class RunnerAgent(BaseAgent):
             f"({report.passed}/{len(results)} 通过)"
         )
         for f in result["failures"]:
-            logger.info(f"  ✗ [{f.get('phase','')}] {f.get('filename','')} — {f.get('detail','')}")
+            # 终端紧凑格式：一行一个文件，只列 FAIL 描述
+            fname = f.get('filename', '')
+            phase = f.get('phase', '')
+            fail_lines = self._extract_fail_lines(f.get('error', ''))
+            if fail_lines:
+                logger.info(f"  ✗ [{phase}] {fname}: {' | '.join(fail_lines)}")
+            else:
+                logger.info(f"  ✗ [{phase}] {fname}")
 
         # 保存执行报告（含完整 results 用于诊断）
         full_report = report.to_dict()
@@ -303,3 +310,12 @@ class RunnerAgent(BaseAgent):
         else:
             return f"执行失败 ({filename}, exit={failure.get('exit_code', -1)}): {raw}"
 
+    @staticmethod
+    def _extract_fail_lines(raw: str) -> list[str]:
+        """从测试输出中提取 FAIL 行的描述部分（用于终端紧凑展示）"""
+        fails = []
+        for line in raw.split("\n"):
+            stripped = line.strip()
+            if stripped.startswith("FAIL:"):
+                fails.append(stripped[5:].strip())
+        return fails

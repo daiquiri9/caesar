@@ -351,6 +351,7 @@ class Orchestrator:
                 auto_fix_test_dir(self.output_dir, self._project_headers)
 
             # ---- 组内 run-fix 循环 ----
+            prev_fail_set: set[str] = set()
             for fix_round in range(MAX_FIX_ROUNDS):
                 group_files = self._group_test_files(all_test_files, group.name)
                 if not group_files:
@@ -373,6 +374,16 @@ class Orchestrator:
                 failures = run_result.get("failures", [])
                 if not failures:
                     break
+
+                # 连续相同失败提前退出（避免浪费 LLM 调用）
+                cur_fail_set = {f.get("filename", "") for f in failures}
+                if cur_fail_set == prev_fail_set:
+                    logger.info(
+                        f"  连续 2 轮失败相同 ({len(cur_fail_set)} 个)，"
+                        "可能为环境限制，跳过剩余轮次"
+                    )
+                    break
+                prev_fail_set = cur_fail_set
 
                 logger.info(
                     f"  组内修复 ({fix_round + 1}/{MAX_FIX_ROUNDS}): "

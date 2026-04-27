@@ -170,7 +170,7 @@ class LLMClient:
                         # 记录 token 用量
                         usage = data.get("usage", {})
                         if usage:
-                            logger.info(
+                            logger.debug(
                                 f"Token 用量 - prompt: {usage.get('prompt_tokens', '?')}, "
                                 f"completion: {usage.get('completion_tokens', '?')}, "
                                 f"total: {usage.get('total_tokens', '?')}"
