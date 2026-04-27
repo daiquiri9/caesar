@@ -89,6 +89,9 @@ class BugClassifierAgent(BaseAgent):
             )
 
         failures_block = "\n---\n".join(entries)
+        # 用户内容（测试代码/错误日志）可能含 {{VAR}} 残留占位符，
+        # 转义以防 render_template 误判为未替换模板变量
+        failures_block = failures_block.replace("{{", "{ {")
         prompt = render_template(
             self._system_prompt, FAILURES_BLOCK=failures_block,
         )
