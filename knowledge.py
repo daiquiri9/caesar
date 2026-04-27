@@ -26,6 +26,34 @@ PATTERN_FLAG_HALLUCINATION = "flag_hallucination"
 
 
 # 从 runner/reviewer 输出中提取模式的确定性规则
+# lesson_template: str → 固定模板, None → 使用原始错误首行, "_extract_flag_lesson" → 调用专用提取器
+
+# ── flag 幻觉专用 lesson 提取器 ──
+_RE_INVALID_FLAG = re.compile(
+    r"(?:invalid|illegal|unrecognized) option\s*(?:--\s*'?|:\s*-{1,2})([^\s'\"]+)",
+    re.I,
+)
+
+
+def _extract_flag_lesson(text: str, cmd: str = "") -> str:
+    """从 'invalid option -- X' 类错误中提取结构化教训。
+
+    Returns:
+        e.g. "setfattr does NOT have -B option. NEVER use -B in test scripts."
+    """
+    flags = set()
+    for m in _RE_INVALID_FLAG.finditer(text):
+        flag = m.group(1).strip("'-")
+        if flag:
+            flags.add(flag)
+    if not flags:
+        # fallback: 返回原始错误首行
+        return text.strip().split('\n')[0].strip()
+    flag_list = ", ".join(f"-{f}" for f in sorted(flags))
+    if cmd:
+        return f"{cmd} does NOT have {flag_list} option. NEVER use {flag_list} in test scripts."
+    return f"Command does NOT have {flag_list} option. NEVER use {flag_list} in test scripts."
+
 _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     # (正则, 模式分类, 教训模板)  lesson_template=None → 使用原始错误消息
     (re.compile(r"SIGSEGV|Segmentation fault|signal 11", re.I),
@@ -51,10 +79,10 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     ),
      PATTERN_RUNTIME_ENV,
      None),  # 保留原始环境错误消息
-    # CLI 幻觉（非法参数）
+    # CLI 幻觉（非法参数）— 提取具体 flag 名，生成结构化教训
     (re.compile(r"invalid option --|unrecognized option|illegal option --", re.I),
      PATTERN_FLAG_HALLUCINATION,
-     None),  # 保留原始错误输出 "xxx: invalid option -- 'V'"
+     "_extract_flag_lesson"),  # 特殊标记：由 extract_knowledge 中的 helper 处理
     # C函数调用约束错误（由于 LLM 幻想参数数量或类型不对导致的编译报错）
     (re.compile(r"too few arguments to function|too many arguments to function|incompatible pointer types|incompatible type", re.I),
      PATTERN_API_MISUSE,
@@ -175,8 +203,17 @@ def extract_knowledge(
                 key = (api, pattern_name)
                 if key not in seen:
                     seen.add(key)
-                    # 使用原始错误消息的第一行（更具诊断价值）
-                    if lesson_template is None:
+                    # 使用专用提取器或原始错误消息的第一行
+                    if lesson_template == "_extract_flag_lesson":
+                        # 从文件名推断命令名（如 test_cli_setfattr_xxx → setfattr）
+                        fname = issue.get("file", issue.get("filename", "")) or ""
+                        cmd = ""
+                        if "_cli_" in fname:
+                            # test_cli_setfattr_xxx → setfattr
+                            after_cli = fname.split("_cli_", 1)[-1]
+                            cmd = after_cli.split("_")[0]
+                        lesson = _extract_flag_lesson(text, cmd)
+                    elif lesson_template is None:
                         first_line = text.strip().split('\n')[0].strip()
                         lesson = first_line if first_line else f"{pattern_name} 错误"
                     else:
