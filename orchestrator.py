@@ -20,7 +20,7 @@ from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
     INTERFACE_TYPE_CLI,
-    MAX_GROUP_FIX_ROUNDS,
+    MAX_FIX_ROUNDS,
     PHASE_COMPLETED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
@@ -122,7 +122,7 @@ class Orchestrator:
 
     # 每接口最大修复轮次
     # 单个接口的最大 LLM 修复轮数 (5轮保证必然触发Pigeonhole重复错误以启动自动删除)
-    MAX_FIX_PER_INTERFACE = 5
+    MAX_FIX_ROUNDS = 5
     # 全量验证失败后最多回环修复次数
     MAX_FINAL_RETRIES = 2
 
@@ -351,7 +351,7 @@ class Orchestrator:
                 auto_fix_test_dir(self.output_dir, self._project_headers)
 
             # ---- 组内 run-fix 循环 ----
-            for fix_round in range(MAX_GROUP_FIX_ROUNDS):
+            for fix_round in range(MAX_FIX_ROUNDS):
                 group_files = self._group_test_files(all_test_files, group.name)
                 if not group_files:
                     break
@@ -375,7 +375,7 @@ class Orchestrator:
                     break
 
                 logger.info(
-                    f"  组内修复 ({fix_round + 1}/{MAX_GROUP_FIX_ROUNDS}): "
+                    f"  组内修复 ({fix_round + 1}/{MAX_FIX_ROUNDS}): "
                     f"{len(failures)} 个失败"
                 )
                 self._accumulate_knowledge(failures, "group_fix", fix_round)
