@@ -20,6 +20,7 @@ from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
     INTERFACE_TYPE_CLI,
+    MAX_GROUP_FIX_ROUNDS,
     PHASE_COMPLETED,
     PHASE_RUNNER_ERROR,
     PHASE_RUNNER_FAILED,
@@ -297,6 +298,14 @@ class Orchestrator:
 
         return groups
 
+    @staticmethod
+    def _group_test_files(
+        all_files: list[dict], group_name: str,
+    ) -> list[dict]:
+        """筛选属于某分组的测试文件"""
+        key = sanitize_name(group_name)
+        return [f for f in all_files if key in f.get("filename", "")]
+
     def _run_per_group(
         self,
         groups: list[InterfaceGroup],
@@ -307,7 +316,7 @@ class Orchestrator:
         all_test_files: list[dict],
         final_round: int = 0,
     ) -> None:
-        """按分组生成测试用例"""
+        """按分组生成测试用例，每组生成后立即验证 + 修复"""
         self.designer.deploy_libs(self.output_dir)
 
         total = len(groups)
@@ -321,11 +330,11 @@ class Orchestrator:
             logger.info(f"  [{idx}/{total}] 分组: {group.name}  ({group.group_type})")
             logger.info("=" * 50)
 
-            group_feedback = []
-            for f in state.get("feedback", []):
-                fname = f.get("filename", "")
-                if fname.startswith(f"test_{sanitize_name(group.name)}_"):
-                    group_feedback.append(f)
+            # 检查是否有来自上轮全量验证的 feedback
+            group_feedback = [
+                f for f in state.get("feedback", [])
+                if sanitize_name(group.name) in f.get("filename", "")
+            ]
 
             if group_feedback:
                 logger.info(f"  → 包含 {len(group_feedback)} 条错误反馈，进入修复模式")
@@ -340,6 +349,44 @@ class Orchestrator:
                 )
                 all_test_files.extend(written)
                 auto_fix_test_dir(self.output_dir, self._project_headers)
+
+            # ---- 组内 run-fix 循环 ----
+            for fix_round in range(MAX_GROUP_FIX_ROUNDS):
+                group_files = self._group_test_files(all_test_files, group.name)
+                if not group_files:
+                    break
+
+                try:
+                    run_result = self.runner.run(
+                        self.output_dir, group_files,
+                        project_path=self.project_path,
+                    )
+                except RuntimeError as e:
+                    logger.error(f"  组内验证异常: {e}")
+                    break
+
+                if run_result["status"] != "fail":
+                    passed = run_result.get("passed", len(group_files))
+                    logger.info(f"  组内验证通过 ({passed}/{len(group_files)})")
+                    break
+
+                failures = run_result.get("failures", [])
+                if not failures:
+                    break
+
+                logger.info(
+                    f"  组内修复 ({fix_round + 1}/{MAX_GROUP_FIX_ROUNDS}): "
+                    f"{len(failures)} 个失败"
+                )
+                self._accumulate_knowledge(failures, "group_fix", fix_round)
+                written_count = self._fix_and_merge(
+                    catalog, structural, failures, all_test_files,
+                )
+                if written_count == 0:
+                    logger.warning("  修复未产出文件（可能 LLM 调用失败），跳过后续轮次")
+                    break
+            # ---- 结束 ----
+
             completed_groups.add(group.name)
 
             # 保存进度

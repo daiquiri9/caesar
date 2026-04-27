@@ -149,6 +149,7 @@ STANDARD_C_HEADERS = frozenset({
 PHASE_RUNNER_ERROR = "runner_error"
 PHASE_RUNNER_FAILED = "runner_failed"
 PHASE_COMPLETED = "completed"
+MAX_GROUP_FIX_ROUNDS = 5   # 组内 run-fix 循环上限
 
 # ============================================================
 # 公共工具函数
