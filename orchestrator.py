@@ -14,6 +14,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 from agents.analyzer import AnalyzerAgent
+from agents.classifier import BugClassifierAgent
 from agents.designer import DesignerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
@@ -91,6 +92,7 @@ class Orchestrator:
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path,
                                   reuse_container=reuse_container)
+        self.classifier = BugClassifierAgent(self.llm, prompts_dir)
 
         # 覆盖率管理器
         self.coverage_mgr = CoverageManager(
@@ -435,6 +437,10 @@ class Orchestrator:
             })
 
         self._generate_final_report(catalog, all_test_files, run_result)
+
+        # 对仍失败的用例做缺陷定责
+        if failures:
+            self.classifier.classify(failures, self.output_dir)
 
         final_state = {
             "interfaces": catalog.to_dict(),
