@@ -825,6 +825,84 @@
 
 ---
 
+## 2026-04-22 ~ 04-23 截断消除 + 上下文增强 + 分组架构
+
+**背景**：全面消除 §11 违规的内容截断（Runner 报错 / 知识条目 / AST 节点），同时引入接口分组架构提升 LLM 生成效率。
+
+### 截断消除（`40669ff`, `78680d5`, `191cb8b`, `898b23c`, `b341f2a`, `59e7af7`, `23533d5`）
+
+- `runner.py`：移除 `[:300]` 错误日志截断，完整报错送 LLM（§11 合规）
+- `knowledge.py`：移除 `[:5]` 知识条目截断，全量注入
+- `context_builder.py`：移除 AST 节点字符截断（struct/enum/macro/var），tree-sitter 节点天然有界
+- 修复 typedef key mismatch 导致上下文缺失
+
+### 接口分组架构（`36105f4`, `951b368`, `e779190`）
+
+- **新增** `grouper.py`：CLI 选项按命令分组、API 按生命周期分组，减少 LLM 调用次数
+- `designer.py`：支持分组文本/代码生成 Prompt 矩阵（common/raw/cov × text/code）
+- 修复分组 prompt 缺少 `IFACE_NAME`/`IFACE_TEXT` 占位符导致 `render_template` 崩溃
+
+### Shell 确定性修复扩展（`7ae53e3`, `5145c22`）
+
+- `rules.py`：新增 SC2155（local 赋值分离）、SC2164（cd 失败防护）、SC2140（嵌套引号）三条 ShellCheck 规则
+- `auto_fixer.py`：支持 Shell 脚本的确定性 regex 修复
+
+### 鸽巢删除保护（`665a9a1`）
+
+- `orchestrator.py`：LLM API 失败（500/timeout）时 `_fix_and_merge` 返回 0，鸽巢检测跳过该轮，防止网络瞬断误删有效文件
+
+---
+
+## 2026-04-24 架构检视 + Prompt 断层修复
+
+**背景**：对 R-1~R-7 修复项做全量验证；发现 Phase 1→Phase 2 的 CLI help 上下文断层导致 LLM 幻觉 flag。
+
+### Code Review R系列修复（`99566b1`）
+
+- DRY：提取 `_detect_and_purge_stale` 公共方法
+- 状态安全：鸽巢删除后持久化 `state.json`
+- 日志改善：6 项可读性优化
+
+### Prompt 上下文断层修复（`08f0fc6`）
+
+- `designer.py`：Phase 2（代码生成）也注入 `interface.usage`（CLI `--help` 输出），与 Phase 1 保持一致
+- 解决 LLM 在代码生成阶段凭记忆编造 `-V` 等不存在参数的问题
+
+---
+
+## 2026-04-25 崩溃诊断重建 + 知识萃取增强 + 缺陷定责 Agent
+
+**背景**：libSegFault.so 在 glibc 2.35+ 缺失导致崩溃堆栈全丢；知识萃取引擎遗漏 CLI 幻觉类报错；失败用例被统一丢弃无法区分"测试写错" vs "软件有 Bug"。
+
+### 双层崩溃诊断（`08f0fc6`）
+
+- `constants.py`：`SEGFAULT_PRELOAD` → `CRASH_DIAG_ENV`（`LIBC_FATAL_STDERR_=1`）+ `CRASH_DIAG_CFLAGS`（`-rdynamic`）
+- `templates/lib_test.h`：新增 SIGSEGV/SIGABRT/SIGBUS signal handler，使用 `backtrace()` + `backtrace_symbols_fd()` 打印堆栈
+- `docker_manager.py`：所有编译路径注入 `-rdynamic`，所有执行路径注入 `LIBC_FATAL_STDERR_=1`
+
+### 知识萃取引擎扩展
+
+- `knowledge.py`：新增 `PATTERN_FLAG_HALLUCINATION` 常量 + 4 条新提取规则：
+  - `invalid option` / `unrecognized option`（CLI 幻觉）
+  - `too few/many arguments` / `incompatible type`（API 签名错误）
+  - `AddressSanitizer` / `use-after-free`（内存问题）
+  - `FAIL: ...`（通用断言失败）
+
+### 缺陷定责 Agent（新组件）
+
+- **新增** `agents/classifier.py`：`BugClassifierAgent`，按接口分组批量调 LLM 做根因归类
+- **新增** `prompts/classifier_blame.md`：外置提示词模板（`{{FAILURES_BLOCK}}` 插值），三级分类 TARGET_BUG / TEST_ISSUE / ENVIRONMENT
+- `orchestrator.py`：`_finalize()` 有失败时自动触发，输出 `potential_bugs.md`
+
+### 项目治理
+
+- `auto_fixer.py`：docstring 从 `GEMINI.md` → `AGENT.md`
+- `AGENT.md`：新增规则 14（禁止 rules.py 强耦合特定软件 + 禁止未经授权的代码修改）
+- `.agents/workflows/review.md`：新增 1b（上下文连续性）、2i（基础设施泛化）、2n（通用系统解耦）
+- `docs/bug_patterns.md`：新增 BP-030~032（多阶段断层、基础设施硬编码、网络瞬断误触鸽巢）
+
+---
+
 ## 设计决策备忘
 
 

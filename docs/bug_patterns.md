@@ -179,3 +179,21 @@
 - **防范**：① 模板文件只定义**场景特化内容**（变量占位 + 场景专属规则），格式/通用规则只在一个被 `{{INCLUDE}}` 的文件里定义一次 ② 新增模板时检查展开后的完整 prompt，确认无重复段落 ③ 保持统一语言（中/英选一种）
 - **检视项**：2c, 1c
 
+
+### BP-030: 多阶段 Prompt 上下文断层 — Phase 1 注入的约束 Phase 2 丢失
+- **根因**：Designer 的 Phase 1（文本设计）prompt 注入了 CLI `--help` 输出作为 flag 白名单，但 Phase 2（代码生成）prompt 未注入同一约束，LLM 在写代码时丢失了上下文，幻觉出 `-V` 等不存在的参数
+- **案例**：`08f0fc6` Phase 2 缺少 `interface.usage` 注入，LLM 代码生成时凭记忆编造 flag；`e779190` 分组 prompt 缺少 `IFACE_NAME`/`IFACE_TEXT` 占位符，render_template 直接崩溃
+- **防范**：① 多阶段 prompt 必须在每个阶段都注入关键约束（接口签名、CLI help、头文件路径），不能假定 LLM 记住前一阶段 ② 新增 prompt 模板时检查其引用的 `{{VAR}}` 是否在调用点都被传入 ③ `render_template` 已改为残余占位符 `ValueError` 快速失败（`734cebd`）
+- **检视项**：1b（上下文连续性）
+
+### BP-031: 基础设施路径硬编码 — 假设特定系统库存在
+- **根因**：`LD_PRELOAD=libSegFault.so` 被硬编码在 `constants.py` 中，假设 glibc 一定提供此共享库。而 glibc 2.35+ (openEuler 24.03+) 已将 libSegFault 移至独立包 `glibc-utils`（默认不装），导致容器内 preload 失败，crash 诊断全线失效
+- **案例**：`08f0fc6` 在 openEuler 容器中 `libSegFault.so` 不存在，所有崩溃测试丢失堆栈输出，pipeline 无法区分 SIGSEGV 的来源
+- **防范**：① 不依赖特定发行版的可选库路径，改用 POSIX 标准方案（如 `backtrace()` + signal handler） ② 对运行时环境依赖做 `which`/`ldconfig -p | grep` 检查，缺失时自动降级而非静默失败 ③ 诊断功能采用多层防御：环境变量层（`LIBC_FATAL_STDERR_`）+ 框架层（`lib_test.h` signal handler）
+- **检视项**：2i（基础设施泛化 / Fallback）
+
+### BP-032: LLM 网络瞬断误触鸽巢删除 — 外部故障导致内部数据丢失
+- **根因**：`_review_run_loop` 的鸽巢检测（pigeonhole）逻辑判定"同一文件连续两轮错误类型不变 → 顽固纠删"，但当 LLM API 返回 500/timeout 时 `_fix_and_merge` 写入 0 个文件，文件状态自然不变，被误判为"修不动的顽疾"而删除
+- **案例**：`665a9a1` API 瞬断导致鸽巢检测把本轮 0 写入的文件全部删除，pipeline 丢失已生成的有效用例
+- **防范**：① 鸽巢检测前先判 `last_fix_succeeded`（即 `_fix_and_merge` 返回 >0），API 失败轮不计入连续计数 ② 删除操作前 double-check：文件内容是否确实与上轮一致（hash 比较），而非仅看错误类型字符串
+- **检视项**：2j（收敛性保证 — 外部故障不应触发内部数据变更）
