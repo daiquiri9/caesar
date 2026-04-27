@@ -623,6 +623,10 @@ class DesignerAgent(BaseAgent):
         is_cli = interface.type == INTERFACE_TYPE_CLI
         code_type_hint = "sh" if is_cli else "c"
         system_prompt = self._code_cli_prompt if is_cli else self._code_api_prompt
+        # CLI prompt 模板中 {{COMMAND}} 替换为实际命令名，防止 LLM 原样抄出
+        if is_cli:
+            cmd = interface.command or interface.name
+            system_prompt = system_prompt.replace("{{COMMAND}}", cmd)
         user_message += f"""
 请返回 JSON:
 ```json
