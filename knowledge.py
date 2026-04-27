@@ -22,6 +22,7 @@ PATTERN_API_MISUSE = "api_misuse"
 PATTERN_ASSERTION_LOGIC = "assertion_logic"
 PATTERN_COMPILE_ERROR = "compile_error"
 PATTERN_RUNTIME_ENV = "runtime_env"
+PATTERN_FLAG_HALLUCINATION = "flag_hallucination"
 
 
 # 从 runner/reviewer 输出中提取模式的确定性规则
@@ -50,6 +51,22 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     ),
      PATTERN_RUNTIME_ENV,
      None),  # 保留原始环境错误消息
+    # CLI 幻觉（非法参数）
+    (re.compile(r"invalid option --|unrecognized option|illegal option --", re.I),
+     PATTERN_FLAG_HALLUCINATION,
+     None),  # 保留原始错误输出 "xxx: invalid option -- 'V'"
+    # C函数调用约束错误（由于 LLM 幻想参数数量或类型不对导致的编译报错）
+    (re.compile(r"too few arguments to function|too many arguments to function|incompatible pointer types|incompatible type", re.I),
+     PATTERN_API_MISUSE,
+     None),
+    # 资源泄漏与内存越界（AddressSanitizer 等检测）
+    (re.compile(r"AddressSanitizer:|LeakSanitizer:|memory leak|use-after-free|heap-buffer-overflow", re.I),
+     PATTERN_RESOURCE_LEAK,
+     None),
+    # Caesar 测试框架的通用断言失败（提取出那句 FAIL，告诉 LLM 是哪个逻辑断言不过）
+    (re.compile(r"FAIL:\s+(.*)", re.I),
+     PATTERN_ASSERTION_LOGIC,
+     None),
 ]
 
 

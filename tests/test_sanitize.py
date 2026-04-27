@@ -6,9 +6,7 @@
 """
 
 
-from llm_client import LLMClient
-
-sanitize = LLMClient._sanitize_json_result
+from constants import _sanitize_json_result as sanitize
 
 
 class TestSanitizeJsonResult:
