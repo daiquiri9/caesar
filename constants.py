@@ -35,10 +35,14 @@ GROUP_TYPE_API_LIFECYCLE = "api_lifecycle"
 # 容器内 C 测试崩溃诊断环境变量
 # LIBC_FATAL_STDERR_=1: glibc 自检错误(double-free/stack-smash)输出到 stderr
 # 纯 SIGSEGV 由 lib_test.h 中的 signal handler 捕获并打印 backtrace
-CRASH_DIAG_ENV = "LIBC_FATAL_STDERR_=1"
+# ASAN_OPTIONS: halt_on_error=0 让测试跑完全部断言, detect_leaks=0 关闭误报
+ASAN_FLAGS = "-fsanitize=address -fno-omit-frame-pointer"
+ASAN_OPTIONS = "halt_on_error=0:detect_leaks=0:print_stacktrace=1:symbolize=1"
+CRASH_DIAG_ENV = f"LIBC_FATAL_STDERR_=1 ASAN_OPTIONS={ASAN_OPTIONS}"
 
 # 编译时启用 -rdynamic，让 backtrace_symbols 能解析函数名
-CRASH_DIAG_CFLAGS = "-rdynamic"
+# -fsanitize=address: Clang 默认静态链接 ASan runtime
+CRASH_DIAG_CFLAGS = f"-rdynamic {ASAN_FLAGS}"
 
 # 项目自带测试的目录名（用于 scan_existing_test_coverage）
 EXISTING_TEST_DIRS = {"tests", "test", "testing", "t"}

@@ -641,8 +641,8 @@ rpmbuild -bp --define '_topdir /root/rpmbuild' "$SPEC"
 #       ./configure 已经完成，config.h 存在，coverage 阶段从零 clang 编译
 echo ">>> rpmbuild -bc (CC=clang, coverage flags) ..."
 CC=clang CXX=clang++ \
-  CFLAGS='-fprofile-instr-generate -fcoverage-mapping -g -O0' \
-  CXXFLAGS='-fprofile-instr-generate -fcoverage-mapping -g -O0' \
+  CFLAGS='-fprofile-instr-generate -fcoverage-mapping -fsanitize=address -fno-omit-frame-pointer -g -O0' \
+  CXXFLAGS='-fprofile-instr-generate -fcoverage-mapping -fsanitize=address -fno-omit-frame-pointer -g -O0' \
   rpmbuild -bc --short-circuit --nocheck --define '_topdir /root/rpmbuild' "$SPEC" || true
 
 

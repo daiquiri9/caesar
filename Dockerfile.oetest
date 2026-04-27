@@ -4,6 +4,7 @@ FROM openeuler/openeuler:24.03-lts-sp1
 RUN yum install -y \
     clang \
     clang-tools-extra \
+    compiler-rt \
     llvm \
     make \
     cmake \
