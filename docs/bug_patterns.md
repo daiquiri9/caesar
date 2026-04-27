@@ -197,3 +197,39 @@
 - **案例**：`665a9a1` API 瞬断导致鸽巢检测把本轮 0 写入的文件全部删除，pipeline 丢失已生成的有效用例
 - **防范**：① 鸽巢检测前先判 `last_fix_succeeded`（即 `_fix_and_merge` 返回 >0），API 失败轮不计入连续计数 ② 删除操作前 double-check：文件内容是否确实与上轮一致（hash 比较），而非仅看错误类型字符串
 - **检视项**：2j（收敛性保证 — 外部故障不应触发内部数据变更）
+
+### BP-033: Prompt 模板占位符泄漏到生成代码 — {{COMMAND}} 被 LLM 原样复制
+- **根因**：`designer_code_cli_common.md` 中用 `{{COMMAND}}` 作为示例 shell 命令的占位符，该模板在 `__init__` 时加载但未替换 `{{COMMAND}}`（与 `{{FIX_RULES}}` 等其他占位符处理方式不同）。LLM 有时将 `{{COMMAND}}` 原样复制到生成的 test scripts 中，导致：① `bash: {{COMMAND}}: command not found` (测试失败)；② classifier 端 `render_template` 检测到残余占位符崩溃
+- **案例**：`edc9f1f` designer 在 `_generate_code()` 新增 `interface.command` 替换；`e430e55` classifier 端先做转义兜底（紧急止血，后被 revert）
+- **防范**：① 模板中支持延迟替换的占位符必须在**离开 Agent 边界之前**全部替换完毕，不可假定 LLM 会自行替换 ② `render_template` 的残余占位符 ValueError（BP-030 中的 `734cebd`）已提供了最终防线，但应在源头就替换，不应依赖下游报错
+- **检视项**：1c（Prompt 与代码逻辑一致）
+
+### BP-034: 截断反模式群 — 6 个独立 commit 清理散落的 `[:N]` 截断
+- **根因**：开发早期为防止 LLM prompt 过长，在多处代码中散布了硬编码截断（`[:5]`、`[:300]`、`[:1000]` 等）。这些截断会丢弃 AST 节点、错误现场、knowledge 条目等关键信息，导致 LLM 拿到残缺上下文后生成/修复质量下降。用户 §11 规则明确禁止此类截断，但新开发者仍会不自觉地加入
+- **案例**：`59e7af7` knowledge `[:5]` 截断；`23533d5` failure detail `[:300]`；`40669ff` runner error content 多处截断；`78680d5` AST nodes/report 4 处截断；`b341f2a` source_reader AST slice；`191cb8b` context_builder struct/enum 截断 — 共 6 个 commit，跨 5 个文件
+- **防范**：① 数据流中**任何 `[:N]` 切片**都需要在 PR 里显式说明为何需要截断，送往 LLM 或存入数据结构的内容一律禁止截断 ② 仅在终端日志展示层允许截断（§11） ③ tree-sitter 节点天然有界，不需要额外截断
+- **检视项**：2d（§11 禁截断规则）
+
+### BP-035: 文件名前缀松匹配 — `startswith('test_attr_')` 吞掉其他接口的文件
+- **根因**：reviewer 在按接口筛选目标文件时，使用 `f.startswith(f'test_{safe_name}_')` 做前缀匹配。当接口名是另一个接口名的前缀时（如 `attr` 是 `attr_set`、`attr_removef` 的前缀），松匹配会把不属于该接口的文件全部拉进来参与语法检查，既浪费资源又可能产生误报
+- **案例**：`2e50725` 审查 CLI 接口 `attr` 时，`startswith('test_attr_')` 匹配到了 40 个文件（包括 `test_attr_set_fun`、`test_attr_removef_abn` 等完全无关的 API 测试），改用 `extract_interface_from_filename()` 精确反解后修复
+- **防范**：① 文件名→接口归属的映射必须用**精确反解**（`extract_interface_from_filename`），禁止用 `startswith` 做前缀匹配 ② 相同的教训在 BP-002（文件名拆解逻辑不一致）中已出现过，说明「文件名是接口标识的唯一真实来源」这条原则需要更强调
+- **检视项**：2g（DRY / 单源化 — 接口标识唯一通过 `extract_interface_from_filename` 获取）
+
+### BP-036: 容器缺少基础系统工具 — 测试依赖的命令不在默认镜像中
+- **根因**：Docker 基础镜像（openEuler minimal）默认不安装 `mount`/`umount`/`findmnt` 等文件系统工具，但 LLM 生成的测试用例（如 getfattr 的 tmpfs 遍历测试）会调用这些命令，导致 `command not found` 失败。类似地，`man` 命令缺失导致 manpage 注入功能失效
+- **案例**：`88be836` 添加 `util-linux` 到 `DOCKER_BASE_PACKAGES`（`mount`/`umount`）；类似的案例在 BP-031 中 `libSegFault.so` 缺失
+- **防范**：① `DOCKER_BASE_PACKAGES` 是容器工具依赖的唯一定义点，新增容器内命令依赖时必须同步更新 ② LLM 生成的测试脚本应在使用系统命令前做 `command -v xxx || skip_test` 的可用性检查 ③ 每次新增 CLI 测试类型后，在容器里手动验证一次依赖工具链是否齐全
+- **检视项**：2i（基础设施泛化 / Fallback）
+
+### BP-037: 分组文件名碰撞 — 同一 CLI 工具的多个分组覆盖同一文件
+- **根因**：`designer.generate_group()` 使用 `primary.name`（主接口名，如 `attr`）而非 `group.name`（分组名，如 `attr_attribute_operations`）生成文件名。当同一 CLI 工具按功能分出 3-4 个组时，所有组都写入 `test_cli_attr_fun.001.sh`，后写的覆盖前写的，导致只有最后一个分组的用例存活
+- **案例**：`38b95be` attr 工具的 4 个分组（`attribute_crud_operations`、`symlink_resolution`、`output_verbosity`、`namespace_selection`）全部写入同名文件，只有最后一个分组存活。修复：文件名改用 `group.name`
+- **防范**：① 文件名生成时必须包含能区分**最小生成单元**的所有维度（接口名 + 分组名 + 类别 + 序号） ② 新增生成模式时（如分组生成 vs 单接口生成），先验证输出的文件名集合无碰撞 ③ `_write_test_files` 可加碰撞检测：写入前检查同名文件是否已存在且内容不同
+- **检视项**：2g（DRY / 标识唯一性 — 生成文件名必须唯一映射到生成单元）
+
+### BP-038: render_template 占位符遗漏 — 新增模板路径未传必要变量
+- **根因**：新增代码路径（分组生成、覆盖率补充）调用 `render_template` 时，遗漏模板中引用的关键变量（如 `{{CATEGORY}}`、`{{IFACE_NAME}}`），导致 `render_template` 抛 ValueError。根因是模板文件通过 `{{TEXT_COMMON}}` 嵌入公共模板后，间接引入了调用者不知道的变量依赖
+- **案例**：`e779190` 分组 text prompt 缺 `IFACE_NAME`/`IFACE_TEXT`；`0ca7e70` supplement 缺 `CATEGORY`
+- **防范**：① `render_template` 的残余占位符 ValueError 是最后防线，但应在开发期就发现 ② 新增 render_template 调用点时，`grep '{{' <模板文件>` 列出所有变量，逐个确认传入 ③ 考虑在模板文件头部用注释声明必需变量列表（如 `<!-- requires: CATEGORY, IFACE_NAME -->`）
+- **检视项**：1c（Prompt 与代码逻辑一致）
