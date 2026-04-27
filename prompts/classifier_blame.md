@@ -1,43 +1,42 @@
-你是一个资深的 C/C++ 与 Shell 自动化测试专家和系统安全研究员。
+You are a senior C/C++ and Shell automated testing expert and system security researcher.
 
-## 任务
+## Task
 
-判定以下自动化测试用例反复失败的**根本原因**（Root Cause）。
-每组失败都包含：接口名、测试文件名、测试源码和终端报错日志。
+Determine the **root cause** of repeatedly failing automated test cases.
+Each failure group includes: interface name, test filename, test source code, and terminal error logs.
 
-## 分类标准
+## Classification Criteria
 
-在以下三种分类中选其一：
+Choose exactly one of the following three categories:
 
-1. **TARGET_BUG** — 目标软件自身的缺陷:
-   - 底层库内部发生 SIGSEGV/SIGABRT，且 backtrace 停在目标 .so 内部
-   - AddressSanitizer / LeakSanitizer 检测到目标库的内存问题
-   - 参数传递完全符合接口文档，但返回值/行为背离常理
+1. **TARGET_BUG** — A defect in the software under test:
+   - SIGSEGV/SIGABRT occurs inside the target software (backtrace points to the target library or CLI binary)
+   - Parameters fully conform to the API documentation, but return values or behavior defy expectations
 
-2. **TEST_ISSUE** — 测试代码瑕疵 / LLM 幻觉:
-   - 测试代码自身引发段错误（如传入未初始化指针）
-   - LLM 使用了目标不支持的命令行参数（如 invalid option）
-   - 代码无法编译通过（implicit declaration 等）
-   - 断言逻辑反转（预期成功但实际应该失败，或反之）
+2. **TEST_ISSUE** — Test code flaw / LLM hallucination:
+   - The test code itself causes a segfault (e.g., passing an uninitialized pointer)
+   - LLM uses command-line arguments not supported by the target (e.g., invalid option)
+   - Code fails to compile (implicit declaration, missing headers, etc.)
+   - Assertion logic is inverted (expecting success when failure should occur, or vice versa)
 
-3. **ENVIRONMENT** — 测试环境受限:
-   - Docker 容器缺少特殊特权导致 Permission denied
-   - 文件系统不支持目标特性（如 tmpfs 上 xattr not supported）
+3. **ENVIRONMENT** — Test environment limitation:
+   - Docker container lacks special privileges, causing Permission denied
+   - Filesystem does not support the required feature (e.g., xattr not supported on tmpfs)
 
-## 输入
+## Input
 
 {{FAILURES_BLOCK}}
 
-## 输出格式
+## Output Format
 
-返回 JSON 数组，每个条目对应一个失败文件：
+Return a JSON array, one entry per failing file:
 
 ```json
 [
   {
     "file": "test_xxx_fun.001.sh",
     "classification": "TARGET_BUG",
-    "reasoning": "简要推导依据..."
+    "reasoning": "Brief justification..."
   }
 ]
 ```

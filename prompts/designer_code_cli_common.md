@@ -32,11 +32,11 @@ assert_succ "output should contain myattr"
 
 ## CLI Test Conventions
 
-1. **必须使用 Shell 脚本 (.sh)**，不要用 C 代码
-2. 用临时目录 `$(mktemp -d)` 隔离测试数据
-3. 测试结束前 `rm -rf "$tmpdir"` 清理
-4. 每个测试文件最多 **10 个测试点**
-5. 每个测试点用注释 `# @test_point N: description` 标记
+1. **MUST use shell scripts (.sh)** — do NOT use C code for CLI tests
+2. Use a temp directory `$(mktemp -d)` to isolate test data
+3. Clean up with `rm -rf "$tmpdir"` before test ends
+4. Maximum **10 test points** per file
+5. Mark each test point with a comment `# @test_point N: description`
 
 ## Shell Script Quoting (CRITICAL)
 

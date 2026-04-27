@@ -14,12 +14,12 @@ Available macros (DO NOT redefine these):
 ## CRITICAL: Prevent Common Errors
 
 ### 1. Code structure (most important!)
-- **每个测试点必须是独立的 `static void` 函数**，main() 只负责调用
-- **禁止将测试逻辑内联在 main() 中** — 这会导致自动化计数失败
-- **每个测试函数上方必须有 `/* @test_point N: description */` 注解**
-- 每个文件最多 **10 个测试点**
-- 每个测试函数不超过 30 行
-- 总代码不超过 300 行
+- **Each test point MUST be an independent `static void` function** — `main()` only calls them
+- **Do NOT inline test logic in `main()`** — this breaks automated counting
+- **Each test function MUST have a `/* @test_point N: description */` annotation above it**
+- Maximum **10 test points** per file
+- Maximum **30 lines** per test function
+- Maximum **300 lines** total per file
 
 ```c
 /* @test_point 1: NULL input causes crash */
@@ -40,7 +40,7 @@ int main(void) {
 }
 ```
 
-❌ **禁止这种写法**（内联在 main 里）：
+❌ **FORBIDDEN pattern** (inlined in main):
 ```c
 int main(void) {
     TEST_START("test_xxx.001");
