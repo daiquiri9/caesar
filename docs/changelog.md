@@ -903,6 +903,41 @@
 
 ---
 
+## 2026-04-27 ASan 集成 + 日志优化 + 知识萃取强化
+
+**背景**：为精准检测内存缺陷引入 AddressSanitizer；日志输出过于冗长影响可读性；知识库对 flag 幻觉的 lesson 质量不足导致 LLM 修复无法收敛。
+
+### Prompt 语言统一（`0bfa231`）
+
+- `prompts/classifier_blame.md`：全面重写为英文，扩展 TARGET_BUG 到 CLI binary 崩溃，新增 ASan/LSan 检测标准
+- `prompts/designer_code_api_common.md`、`designer_code_cli_common.md`：中文注释/指令翻译为英文
+- 13 个 prompt 模板检查，确认 0 残留中文
+
+### AddressSanitizer 集成（`fd455fc`）
+
+- `constants.py`：新增 `ASAN_FLAGS`、`ASAN_OPTIONS`，集成到 `CRASH_DIAG_CFLAGS` 和 `CRASH_DIAG_ENV`
+- `docker_manager.py`：rpmbuild CFLAGS/CXXFLAGS 追加 ASan flags
+- `Dockerfile.oetest`：新增 `compiler-rt` 包（Clang 静态 ASan runtime）
+- 策略：`halt_on_error=0` 让测试跑完全部断言，`detect_leaks=0` 关闭误报
+
+### 日志优化（`171623d`）
+
+- `agents/runner.py`：终端失败日志从全量 stdout dump 改为只提取 FAIL 行（`_extract_fail_lines`）
+- `llm_client.py`：Token 用量日志从 `INFO` 降级为 `DEBUG`
+- `orchestrator.py`：连续 2 轮失败文件集合一致时提前退出 fix loop，避免浪费 LLM 调用
+
+### Code Review 修复（`e2926c1`）
+
+- `constants.py`：新增 `COVERAGE_FLAGS` 常量，消除 `docker_manager.py` 中 3 处硬编码
+- `docker_manager.py`：rpmbuild 脚本改用 `{ASAN_FLAGS}`/`{COVERAGE_FLAGS}` 插值；移除 `stderr[:1000]` 截断
+
+### 知识萃取强化（`abcec77`）
+
+- `knowledge.py`：新增 `_extract_flag_lesson()` — 从 `invalid option -- 'B'` 提取结构化 lesson（如 `setfattr does NOT have -B option. NEVER use -B.`）
+- 支持短 flag（`-B`）、长 flag（`--dump`）、带引号格式
+- 从测试文件名推断命令名（`test_cli_setfattr_xxx` → `setfattr`）
+- 知识库去重确认：49 条 0 重复，`merge_knowledge` 的 `(api, pattern)` 去重机制正常
+
 ## 设计决策备忘
 
 
