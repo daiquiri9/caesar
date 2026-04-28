@@ -103,6 +103,7 @@ class TestCrossToolWorkflows:
     def test_basic_integration(self, tmp_path):
         """LLM 返回的工作流应匹配为集成组"""
         from unittest.mock import MagicMock
+
         from grouper import group_cross_tool_workflows
         from models import InterfaceCatalog
 
@@ -135,6 +136,7 @@ class TestCrossToolWorkflows:
     def test_skip_unmatched_tools(self, tmp_path):
         """LLM 返回的工具名不存在时应跳过该组"""
         from unittest.mock import MagicMock
+
         from grouper import group_cross_tool_workflows
         from models import InterfaceCatalog
 
@@ -159,6 +161,7 @@ class TestCrossToolWorkflows:
     def test_no_prompt_returns_empty(self, tmp_path):
         """无 prompt 文件时返回空"""
         from unittest.mock import MagicMock
+
         from grouper import group_cross_tool_workflows
         from models import InterfaceCatalog
 

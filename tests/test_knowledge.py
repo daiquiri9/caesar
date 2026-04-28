@@ -1,12 +1,12 @@
 """知识库集成测试 — 验证 extract → query 端到端链路"""
 
-import pytest
 from knowledge import (
-    extract_knowledge, query_knowledge,
-    _extract_flag_lesson, _extract_output_mismatch_lesson,
-    PATTERN_SYMLINK_ENV, PATTERN_OUTPUT_MISMATCH,
+    PATTERN_OUTPUT_MISMATCH,
+    _extract_flag_lesson,
+    _extract_output_mismatch_lesson,
+    extract_knowledge,
+    query_knowledge,
 )
-
 
 # ── _extract_flag_lesson 单元测试 ──
 

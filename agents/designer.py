@@ -400,8 +400,6 @@ class DesignerAgent(BaseAgent):
 
         # 选一个代表接口（用于 _generate_code 的签名/类型判断）
         primary = group.interfaces[0]
-        safe_name = sanitize_name(group.name)
-        is_cli = group.group_type == GROUP_TYPE_CLI_OPTIONS
 
         logger.info(
             f"[Designer] 分组生成: {group.name} "
@@ -816,10 +814,10 @@ class DesignerAgent(BaseAgent):
                     )
             if usage_parts:
                 usage_block = (
-                    f"\n## CLI Help Output\n"
+                    "\n## CLI Help Output\n"
                     + "\n".join(usage_parts)
                     + "\n**ONLY use flags listed above. Using unlisted flags "
-                    f"will cause test failure.**\n"
+                    "will cause test failure.**\n"
                 )
 
         user_message = f"""Fix the following test case. Project: {project_name}

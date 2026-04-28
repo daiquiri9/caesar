@@ -7,9 +7,9 @@ import os
 import tempfile
 
 from utils.context_builder import (
+    _c_file_cache,
     _extract_function_body,
     _get_c_files,
-    _c_file_cache,
 )
 
 

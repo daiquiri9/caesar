@@ -5,10 +5,7 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
-from llm_client import LLMClient, _Endpoint
-
+from llm_client import LLMClient
 
 # ============================================================
 # Fixtures

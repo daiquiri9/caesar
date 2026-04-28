@@ -18,9 +18,8 @@ from constants import (
     sanitize_name,
 )
 from knowledge import extract_knowledge, query_knowledge
-from models import InterfaceInfo, InterfaceCatalog, InterfaceGroup, ReviewIssue, schema_example
+from models import InterfaceInfo, ReviewIssue, schema_example
 from rules import FIX_RULES, generate_forbidden_patterns
-
 
 # ═══════════════════════════════════════════════════════════════
 # 1. 文件命名一致性

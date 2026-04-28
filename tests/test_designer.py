@@ -8,12 +8,9 @@ import os
 import tempfile
 import threading
 
-import pytest
-
 from agents.designer import DesignerAgent
 from constants import INTERFACE_TYPE_API, INTERFACE_TYPE_CLI, sanitize_name
 from models import InterfaceCatalog, InterfaceInfo
-
 
 # ============================================================
 # Fixtures
