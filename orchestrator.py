@@ -528,11 +528,15 @@ class Orchestrator:
             name_map[safe] = g
 
         # 按组名聚合失败
+        # 文件名格式: test_cli_{safe}_fun.001.sh 或 test_api_{safe}_fun.001.c
+        # 也兼容旧格式: test_{safe}_fun.001.c
         group_failures: dict[str, list[dict]] = {}
         for f in failures:
             filename = f.get("filename", "")
             for safe in name_map:
-                if filename.startswith(f"test_{safe}_"):
+                if (filename.startswith(f"test_{safe}_")
+                        or filename.startswith(f"test_cli_{safe}_")
+                        or filename.startswith(f"test_api_{safe}_")):
                     group_failures.setdefault(safe, []).append(f)
                     break
 
