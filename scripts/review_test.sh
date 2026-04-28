@@ -75,7 +75,7 @@ while IFS= read -r src_file; do
 
     # 跳过 __init__, conftest 等
     case "$module_base" in
-        __init__|conftest|__main__) continue ;;
+        __init__|conftest|__main__|main) continue ;;
     esac
 
     test_file="tests/test_${module_base}.py"
