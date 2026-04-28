@@ -152,7 +152,7 @@ def query_knowledge(entries: list[dict], api: str | None = None) -> list[dict]:
     results = []
     for entry in entries:
         entry_api = entry.get("api", "")
-        if not entry_api or (api and entry_api == api):
+        if not entry_api or (api and api in entry_api):
             results.append(entry)
     return results
 
