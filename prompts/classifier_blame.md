@@ -11,6 +11,7 @@ Choose exactly one of the following three categories:
 
 1. **TARGET_BUG** — A defect in the software under test:
    - SIGSEGV/SIGABRT occurs inside the target software (backtrace points to the target library or CLI binary)
+   - AddressSanitizer / LeakSanitizer detects memory issues in the target library
    - Parameters fully conform to the API documentation, but return values or behavior defy expectations
 
 2. **TEST_ISSUE** — Test code flaw / LLM hallucination:
