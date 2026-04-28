@@ -26,6 +26,8 @@ PATTERN_ASSERTION_LOGIC = "assertion_logic"
 PATTERN_COMPILE_ERROR = "compile_error"
 PATTERN_RUNTIME_ENV = "runtime_env"
 PATTERN_FLAG_HALLUCINATION = "flag_hallucination"
+PATTERN_SYMLINK_ENV = "symlink_env"
+PATTERN_OUTPUT_MISMATCH = "output_mismatch"
 
 
 # 从 runner/reviewer 输出中提取模式的确定性规则
@@ -64,6 +66,29 @@ def _extract_flag_lesson(text: str, cmd: str = "") -> str:
         return f"{cmd} does NOT have {flag_list} option. NEVER use {flag_list} in test scripts."
     return f"Command does NOT have {flag_list} option. NEVER use {flag_list} in test scripts."
 
+
+# ── 输出格式不匹配专用提取器 ──
+_RE_OUTPUT_MISMATCH = re.compile(
+    r"expected\s+'([^']{0,80})'.*?got\s+'([^']{0,200})'",
+    re.I | re.DOTALL,
+)
+
+
+def _extract_output_mismatch_lesson(text: str) -> str:
+    """从 assertion 'expected X, got Y' 中提取输出格式教训。"""
+    m = _RE_OUTPUT_MISMATCH.search(text)
+    if m:
+        expected = m.group(1).strip()
+        got = m.group(2).strip()
+        got_first_line = got.split('\n')[0][:120]
+        return (
+            f"Command output is NOT '{expected}'. "
+            f"Actual format: '{got_first_line}'. "
+            f"Parse or grep the output to extract the value, do NOT compare raw output directly."
+        )
+    return text.strip().split('\n')[0].strip()
+
+
 _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     # (正则, 模式分类, 教训模板)  lesson_template=None → 使用原始错误消息
     (re.compile(r"SIGSEGV|Segmentation fault|signal 11", re.I),
@@ -81,7 +106,17 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     (re.compile(r"TEST_ASSERT\s*\(\s*1\s*,", re.I),
      PATTERN_ASSERTION_LOGIC,
      "TEST_ASSERT(1, ...) 永远通过，是无效断言"),
-    # 环境限制导致的反复失败（symlink xattr、权限不足等）
+    # symlink xattr 环境限制（比通用 PATTERN_RUNTIME_ENV 优先，生成精准 lesson）
+    (re.compile(
+        r"(?:symlink|link|lnk).*(?:Operation not (?:permitted|supported)|not permitted)"
+        r"|(?:Operation not (?:permitted|supported)|not permitted).*(?:symlink|link|lnk)",
+        re.I,
+    ),
+     PATTERN_SYMLINK_ENV,
+     "Linux 内核不允许对 symlink 设置 user.* xattr (Operation not permitted)。"
+     " 不要生成对 symlink 执行 setfattr/setxattr 的测试用例。"
+     " 若需测试 symlink 场景，仅测试通过 symlink 读取/跟随目标文件的 xattr。"),
+    # 通用环境限制（symlink 规则未命中时的兜底）
     (re.compile(
         r"ATTR_DONTFOLLOW|XATTR_NOFOLLOW|Operation not supported|"
         r"Permission denied|not permitted|not supported on",
@@ -101,6 +136,10 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     (re.compile(r"AddressSanitizer:|LeakSanitizer:|memory leak|use-after-free|heap-buffer-overflow", re.I),
      PATTERN_RESOURCE_LEAK,
      None),
+    # 输出格式不匹配（expected 'X', got 'Y'）— 比通用 FAIL 规则优先
+    (re.compile(r"expected\s+'[^']*'.*?got\s+'[^']*'", re.I | re.DOTALL),
+     PATTERN_OUTPUT_MISMATCH,
+     "_extract_output_mismatch_lesson"),
     # Caesar 测试框架的通用断言失败（提取出那句 FAIL，告诉 LLM 是哪个逻辑断言不过）
     (re.compile(r"FAIL:\s+(.*)", re.I),
      PATTERN_ASSERTION_LOGIC,
@@ -223,6 +262,8 @@ def extract_knowledge(
                             after_cli = fname.split("_cli_", 1)[-1]
                             cmd = after_cli.split("_")[0]
                         lesson = _extract_flag_lesson(text, cmd)
+                    elif lesson_template == "_extract_output_mismatch_lesson":
+                        lesson = _extract_output_mismatch_lesson(text)
                     elif lesson_template is None:
                         first_line = text.strip().split('\n')[0].strip()
                         lesson = first_line if first_line else f"{pattern_name} 错误"

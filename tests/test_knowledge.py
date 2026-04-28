@@ -1,7 +1,11 @@
 """知识库集成测试 — 验证 extract → query 端到端链路"""
 
 import pytest
-from knowledge import extract_knowledge, query_knowledge, _extract_flag_lesson
+from knowledge import (
+    extract_knowledge, query_knowledge,
+    _extract_flag_lesson, _extract_output_mismatch_lesson,
+    PATTERN_SYMLINK_ENV, PATTERN_OUTPUT_MISMATCH,
+)
 
 
 # ── _extract_flag_lesson 单元测试 ──
@@ -105,3 +109,53 @@ class TestKnowledgeRoundtrip:
         )
         # lesson 应包含 --raw 的结构化教训
         assert any("raw" in r["lesson"].lower() for r in results)
+
+
+# ── _extract_output_mismatch_lesson 单元测试 ──
+
+
+class TestExtractOutputMismatchLesson:
+    """覆盖输出格式不匹配的 lesson 提取"""
+
+    def test_expected_got_format(self):
+        """标准 expected/got 格式"""
+        text = "FAIL: attr value mismatch (expected 'myvalue', got 'Attribute \"myattr\" had a 7 byte value for /tmp/x:\nmyvalue')"
+        result = _extract_output_mismatch_lesson(text)
+        assert "myvalue" in result
+        assert "Attribute" in result
+        assert "Parse" in result  # 应建议解析输出
+
+    def test_no_match_returns_first_line(self):
+        """无匹配时回退到首行"""
+        result = _extract_output_mismatch_lesson("some error\nsecond line")
+        assert result == "some error"
+
+
+# ── symlink xattr 知识提取集成测试 ──
+
+
+class TestSymlinkKnowledgeExtraction:
+    """symlink xattr 失败应生成精准 lesson"""
+
+    def test_symlink_not_permitted(self):
+        """文件名含 link + Operation not permitted → PATTERN_SYMLINK_ENV"""
+        issues = [{
+            "filename": "test_cli_setfattr_link_handling_fun.002.sh",
+            "error": "setfattr: sym_link: Operation not permitted\nFAIL: setfattr -h should succeed on symlink",
+        }]
+        entries = extract_knowledge(issues, "runner", 0)
+        symlink_entries = [e for e in entries if e.get("pattern") == PATTERN_SYMLINK_ENV]
+        assert len(symlink_entries) > 0, "应识别为 PATTERN_SYMLINK_ENV"
+        assert "symlink" in symlink_entries[0]["lesson"].lower()
+
+    def test_output_mismatch_extraction(self):
+        """expected/got 格式 → PATTERN_OUTPUT_MISMATCH"""
+        issues = [{
+            "filename": "test_cli_attr_core_operations_fun.001.sh",
+            "error": "FAIL: attr myattr value mismatch (expected 'myvalue', got 'Attribute \"myattr\" had a 7 byte value')",
+        }]
+        entries = extract_knowledge(issues, "runner", 0)
+        mismatch_entries = [e for e in entries if e.get("pattern") == PATTERN_OUTPUT_MISMATCH]
+        assert len(mismatch_entries) > 0, "应识别为 PATTERN_OUTPUT_MISMATCH"
+        assert "Parse" in mismatch_entries[0]["lesson"]
+
