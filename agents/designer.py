@@ -430,19 +430,14 @@ class DesignerAgent(BaseAgent):
                     )
                     continue
 
-                # 处理 LLM 返回
+                # 处理 LLM 返回（单对象格式，兼容旧数组格式）
                 if isinstance(code_result, list):
                     test_cases = code_result
+                elif "test_cases" in code_result:
+                    test_cases = code_result["test_cases"]
                 else:
-                    test_cases = code_result.get("test_cases", [])
-
-                # 1:1 约束：每个文本设计只对应 1 个代码文件
-                if len(test_cases) > 1:
-                    logger.warning(
-                        f"[Designer] {group.name}/{cat}: LLM 返回 "
-                        f"{len(test_cases)} 个 test_case，只保留第 1 个"
-                    )
-                    test_cases = test_cases[:1]
+                    # 新格式：单对象，直接包含 code_content
+                    test_cases = [code_result]
 
                 # 模块 B: 拆分组级文本为逐用例
                 per_case_texts = self._split_group_text(text_content, len(test_cases))
@@ -674,21 +669,15 @@ class DesignerAgent(BaseAgent):
             cmd = interface.command or interface.name
             system_prompt = system_prompt.replace("{{COMMAND}}", cmd)
         user_message += f"""
-**重要**: 上面的测试设计方案视为一个整体，请生成且仅生成 **1 个** test_case，将所有测试步骤合并到同一个代码文件中。
-
-请返回 JSON:
+请返回 JSON（注意：所有测试步骤合并到一个代码文件中）:
 ```json
 {{
-  "test_cases": [
-    {{
-      "id": "test_{'cli' if is_cli else 'api'}_{safe_name}_{category}.001",
-      "category": "{category}",
-      "interface": "{iface_name}",
-      "description": "{cat_desc.get(category, category)}",
-      "code_type": "{code_type_hint}",
-      "code_content": "完整的可执行代码（覆盖设计方案的所有测试步骤）"
-    }}
-  ]
+  "id": "test_{'cli' if is_cli else 'api'}_{safe_name}_{category}.001",
+  "category": "{category}",
+  "interface": "{iface_name}",
+  "description": "{cat_desc.get(category, category)}",
+  "code_type": "{code_type_hint}",
+  "code_content": "完整的可执行代码"
 }}
 ```
 """
@@ -883,19 +872,13 @@ Return JSON:
 
         try:
             result = self.llm.chat_json(messages)
-            # LLM 偶尔直接返回 [{...}] 而非 {"test_cases": [{...}]}
+            # 解析返回：兼容单对象 / 旧数组 / 裸列表
             if isinstance(result, list):
-                test_cases = result
+                test_cases = result[:1]  # 修复路径只取第一个
+            elif "test_cases" in result:
+                test_cases = result["test_cases"][:1]
             else:
-                test_cases = result.get("test_cases", [])
-            # 修复单个文件时只取第一个 test_case，多余的是 LLM 幻觉
-            # （LLM 常把 abn+fun 塞在一次返回里，导致畸形文件名）
-            if len(test_cases) > 1:
-                logger.warning(
-                    f"[Designer] 修复 {filename} 时 LLM 返回 "
-                    f"{len(test_cases)} 个 test_case，只保留第 1 个"
-                )
-                test_cases = test_cases[:1]
+                test_cases = [result]
             # 从原文件名推导 interface/category，强制覆写（BP-008 防护）
             orig_iface = self._extract_interface_from_filename(filename)
             orig_cat = self._extract_category_from_filename(filename)
