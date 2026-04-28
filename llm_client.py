@@ -38,7 +38,6 @@ class LLMClient:
     """
 
     RETRIES_PER_ENDPOINT = 3   # 每个端点最多尝试次数
-    MAX_FULL_ROUNDS = 3        # 所有端点轮转的最大轮数
 
     def __init__(self, config: dict):
         llm_cfg = config.get("llm", {})
@@ -115,7 +114,7 @@ class LLMClient:
 
         重试策略：依次尝试所有 endpoint，每个尝试 RETRIES_PER_ENDPOINT 次，
         如果所有 endpoint 都失败一轮，重回第一个 endpoint 继续循环，
-        最多循环 MAX_FULL_ROUNDS 轮。
+        无限重试直到成功（利用多端点 fallback 机制）。
 
         Args:
             messages: OpenAI 格式的消息列表 [{"role": "system", "content": "..."}, ...]
@@ -128,8 +127,9 @@ class LLMClient:
         """
         n_endpoints = len(self._endpoints)
         last_error: Exception | None = None
+        round_idx = 0
 
-        for round_idx in range(self.MAX_FULL_ROUNDS):
+        while True:
             for ep_offset in range(n_endpoints):
                 # 选择端点：从当前活跃端点开始轮转
                 with self._lock:
@@ -138,7 +138,7 @@ class LLMClient:
 
                 for local_attempt in range(1, self.RETRIES_PER_ENDPOINT + 1):
                     global_desc = (
-                        f"轮 {round_idx + 1}/{self.MAX_FULL_ROUNDS}, "
+                        f"轮 {round_idx + 1}, "
                         f"端点 {ep.name} ({local_attempt}/{self.RETRIES_PER_ENDPOINT})"
                     )
 
@@ -217,17 +217,14 @@ class LLMClient:
                     f"端点 {ep.name} 连续 {self.RETRIES_PER_ENDPOINT} 次失败，尝试下一个"
                 )
 
-            # 所有端点都跑完一轮还没成功
+            # 所有端点都跑完一轮还没成功，等待后继续
+            round_idx += 1
+            wait_secs = self.retry_delay * 5
             logger.warning(
-                f"所有 {n_endpoints} 个端点第 {round_idx + 1} 轮均失败，"
-                f"等待 {self.retry_delay * 5}s 后重试"
+                f"所有 {n_endpoints} 个端点第 {round_idx} 轮均失败 (last: {last_error})，"
+                f"等待 {wait_secs}s 后重试"
             )
-            time.sleep(self.retry_delay * 5)
-
-        raise RuntimeError(
-            f"LLM 请求在 {self.MAX_FULL_ROUNDS} 轮 × {n_endpoints} 端点 × "
-            f"{self.RETRIES_PER_ENDPOINT} 次重试后仍然失败: {last_error}"
-        )
+            time.sleep(wait_secs)
 
     def chat_json(self, messages: list[dict], **kwargs) -> dict:
         """发送消息并期望 JSON 格式回复
