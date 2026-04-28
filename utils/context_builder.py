@@ -20,8 +20,6 @@ _DESTRUCTOR_KEYWORDS = re.compile(r"free|destroy|close|release|cleanup|fini|dein
 _MAX_CALL_EXAMPLES = 3
 # 调用示例：上下文窗口（调用行 ±N 行）
 _CALL_CONTEXT_LINES = 12
-# 函数实现最大行数
-_MAX_IMPL_LINES = 60
 
 
 # ============================================================
@@ -146,7 +144,7 @@ def _extract_function_body(filepath: str, start_line: int) -> str:
     found_open = False
     result_lines = []
 
-    for i in range(idx, min(idx + _MAX_IMPL_LINES + 20, len(lines))):
+    for i in range(idx, len(lines)):
         line = lines[i]
         result_lines.append(line)
 
@@ -165,11 +163,6 @@ def _extract_function_body(filepath: str, start_line: int) -> str:
 
         if found_open and brace_depth <= 0:
             break
-
-    # 限制输出长度
-    if len(result_lines) > _MAX_IMPL_LINES:
-        result_lines = result_lines[:_MAX_IMPL_LINES]
-        result_lines.append("    /* ... 实现过长，已截断 */\n")
 
     return "".join(result_lines).rstrip()
 

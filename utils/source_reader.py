@@ -21,8 +21,6 @@ logger = logging.getLogger(__name__)
 # 源码文件扩展名白名单
 DOC_EXTENSIONS = {".md", ".txt", ".rst"}
 
-# 单文件最大行数
-MAX_LINES_PER_FILE = 800
 
 # tree-sitter 初始化（延迟加载）
 _ts_parser = None
@@ -88,7 +86,7 @@ def read_project(project_path: str) -> dict:
     # 按优先级读取
     for rel_path, abs_path in priority_files + normal_files + build_files:
         try:
-            content = _read_file_truncated(abs_path)
+            content = _read_file(abs_path)
             if content:
                 files[rel_path] = content
         except Exception as e:
@@ -98,17 +96,11 @@ def read_project(project_path: str) -> dict:
     return files
 
 
-def _read_file_truncated(filepath: str) -> str:
-    """读取文件内容，超过 MAX_LINES_PER_FILE 则截断"""
+def _read_file(filepath: str) -> str:
+    """读取文件完整内容（§11: 禁止对送往 LLM 的内容做截断）"""
     try:
         with open(filepath, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-
-        if len(lines) > MAX_LINES_PER_FILE:
-            content = "".join(lines[:MAX_LINES_PER_FILE])
-            content += f"\n/* ... 文件截断，共 {len(lines)} 行，仅显示前 {MAX_LINES_PER_FILE} 行 */\n"
-            return content
-        return "".join(lines)
+            return f.read()
     except Exception as e:
         logger.warning(f"读取文件失败 {filepath}: {e}")
         return ""
