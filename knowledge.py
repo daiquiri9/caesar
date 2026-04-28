@@ -30,7 +30,12 @@ PATTERN_FLAG_HALLUCINATION = "flag_hallucination"
 
 # ── flag 幻觉专用 lesson 提取器 ──
 _RE_INVALID_FLAG = re.compile(
-    r"(?:invalid|illegal|unrecognized) option\s*(?:--\s*'?|:\s*-{1,2})([^\s'\"]+)",
+    r"(?:invalid|illegal|unrecognized) option"
+    r"\s*(?:"
+    r"--\s*'?([^\s'\"]+)"       # format: option -- 'X' / option -- X
+    r"|:\s*-{1,2}([^\s'\"]+)"   # format: option: -X / option: --foo
+    r"|'(-{1,2}[^\s'\"]+)'"     # format: option '--raw' / option '-B'
+    r")",
     re.I,
 )
 
@@ -43,7 +48,9 @@ def _extract_flag_lesson(text: str, cmd: str = "") -> str:
     """
     flags = set()
     for m in _RE_INVALID_FLAG.finditer(text):
-        flag = m.group(1).strip("'-")
+        # 3 alternation groups — pick the first non-empty one
+        raw = next((g for g in m.groups() if g), "")
+        flag = raw.strip("'-")
         if flag:
             flags.add(flag)
     if not flags:
