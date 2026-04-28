@@ -2,162 +2,100 @@
 
 > *Veni, Vidi, Vici* — 我来（Analyzer 提取接口），我见（Reviewer 审视代码），我征服（Runner 征服漏洞）
 
-通过 LLM 驱动的 4 个 Agent 闭环协作，自动为 C 项目提取对外接口并生成全量测试用例。
+Caesar 是一个由大语言模型（LLM）驱动的多 Agent 协作系统，旨在自动为 C 项目提取接口、生成高质量测试用例并实现闭环修复。
 
-## 架构
+## 核心架构
 
-```
-main.py → Orchestrator → Analyzer(一次) → [Designer → Reviewer → Runner](循环)
+Caesar 采用 **Research -> Strategy -> Execution** 的工作流，通过多个专业 Agent 协作完成测试生命周期：
+
+```mermaid
+graph TD
+    A[Analyzer] -->|接口清单| G[Grouper]
+    G -->|接口分组| D[Designer]
+    D -->|生成代码| AF[Auto-Fixer]
+    AF -->|初步修正| RV[Reviewer]
+    RV -->|代码审查| RN[Runner]
+    RN -->|执行结果| CL[Classifier]
+    CL -->|失败分析| D
+    RN -->|全量通过| CV[Coverage Manager]
+    CV -->|覆盖率缺口| D
 ```
 
 ### Agent 职责
 
-| Agent | 作用 | 核心文件 |
+| Agent / 组件 | 职责 | 核心实现 |
 |-------|------|----------|
-| **Analyzer** | tree-sitter + LLM 提取 API 接口 + CLI 工具检测 | `agents/analyzer.py` |
-| **Designer** | 按接口生成 fun/abn 测试用例（`.c` 或 `.sh`） | `agents/designer.py` |
-| **Reviewer** | 静态检查 + ShellCheck + LLM 代码审查 | `agents/reviewer.py` |
-| **Runner** | Docker 容器内编译/执行测试 | `agents/runner.py` |
+| **Analyzer** | 基于 tree-sitter 解析 C 源码，提取 API 签名及 CLI 命令行接口。 | `agents/analyzer.py` |
+| **Grouper** | 将关联接口按生命周期（CRUD）或功能逻辑分组，提升测试深度。 | `grouper.py` |
+| **Designer** | 根据接口上下文生成功能（fun）及异常（abn）测试用例。 | `agents/designer.py` |
+| **Auto-Fixer** | 基于 `rules.py` 定义的正则规则，自动修正 LLM 常见的语法/头文件错误。 | `auto_fixer.py` |
+| **Reviewer** | 结合静态检查（ShellCheck）与 LLM，在运行前拦截低质量代码。 | `agents/reviewer.py` |
+| **Runner** | 在隔离的 Docker 容器中完成编译、链接及自动化执行。 | `agents/runner.py` |
+| **Classifier** | 诊断测试失败原因（Bug vs 环境 vs 测试本身），并提供修复建议。 | `agents/classifier.py` |
+| **Knowledge** | 提取并持久化项目特定的知识（如全局变量、宏定义），跨轮次复用。 | `knowledge.py` |
 
-### 目录结构
+## 关键特性
+
+- **多模态接口支持**: 自动识别 C 库 API（生成 `.c` 测试）与 CLI 工具（生成 `.sh` 测试）。
+- **覆盖率驱动**: 启用 `--coverage` 模式后，系统会分析 gcov 结果，针对未覆盖分支进行“精确打击”。
+- **闭环自修复**: Runner 失败后进入 Classifier -> Designer 修复链路，最高支持 5 轮迭代。
+- **Claude Code 集成**: 支持使用 `claude-cli` 或 `claude-sdk` 作为后端，利用 Claude 的长上下文与编码能力。
+- **数据契约保障**: 所有 Agent 间通信基于 `models.py` 定义的结构化 Dataclasses，确保数据管道稳定。
+- **集中化规则集**: 通过 `rules.py` 统一管理项目级修复规则，避免硬编码。
+
+## 目录结构
 
 ```
-ctest/
-├── main.py                  # 入口
-├── orchestrator.py          # 调度器（状态管理 + 轮次控制）
-├── llm_client.py            # LLM API 客户端（OpenAI 兼容）
-├── constants.py             # 全局常量（测试类型/超时/框架黑名单）
-├── config.yaml              # 运行配置
-├── ruff.toml                # Python lint 配置
-├── Dockerfile.oetest        # openEuler 测试镜像
-├── agents/
-│   ├── analyzer.py          # 接口提取
-│   ├── designer.py          # 用例生成（支持并发 + 精准上下文注入）
-│   ├── reviewer.py          # 用例审查（静态 + ShellCheck + LLM）
-│   └── runner.py            # 容器执行
-├── skills/                  # 测试类型 Skill 指南（可扩展）
-│   ├── fun/guide.md         # 功能测试生成指南
-│   └── abn/guide.md         # 异常测试生成指南
-├── prompts/
-│   ├── analyzer.md          # Analyzer system prompt（API 接口提取）
-│   ├── analyzer_cli.md      # Analyzer CLI prompt（命令行工具接口提取）
-│   ├── designer.md          # Designer system prompt（含编码规范）
-│   ├── reviewer_text.md     # Reviewer 覆盖性 prompt
-│   └── reviewer_code.md     # Reviewer 代码审查 prompt
-├── templates/
-│   ├── lib_test.h           # C 测试共享库（TEST_ASSERT 等宏）
-│   └── lib_test.sh          # Shell 测试共享库（assert_eq 等函数）
-├── utils/
-│   ├── source_reader.py     # tree-sitter C 解析 + 文件读取
-│   ├── context_builder.py   # 精准上下文注入（调用示例 + 类型追溯）
-│   ├── docker_manager.py    # Docker 镜像构建 + 容器执行
-│   └── report.py            # 覆盖率 + 执行报告生成
-└── workspace/               # 目标项目源码 + 生成的测试用例
+.
+├── main.py                  # 系统入口，处理命令行参数
+├── orchestrator.py          # 核心编排器，管理 Agent 循环与全局状态
+├── models.py                # Agent 间通信的结构化数据契约 (Dataclasses)
+├── constants.py             # 全局配置中心（超时、编译 Flag、禁言框架等）
+├── rules.py                 # 自动化修复的专家规则库
+├── agents/                  # 各专业 Agent 实现
+├── utils/                   # 工具类（Docker 管理、源码解析、覆盖率计算）
+├── prompts/                 # 针对不同阶段优化的 LLM Prompt 模板
+├── skills/                  # 测试领域知识库（fun/abn 生成指南）
+├── templates/               # C/Shell 测试共享库与宏定义
+└── workspace/               # 目标项目源码与生成的测试产物
 ```
 
 ## 快速开始
 
-### 安装依赖
+### 1. 环境准备
 
 ```bash
-# Python 依赖
+# 安装 Python 依赖
 python -m venv --copies .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 可选系统依赖（增强 Reviewer 检查能力）
-brew install shellcheck       # macOS
-# dnf install ShellCheck      # openEuler/Fedora
-# apt install shellcheck      # Debian/Ubuntu
+# 系统依赖（可选）
+brew install shellcheck  # 用于 Reviewer 增强检查
 ```
 
-> **说明**: ShellCheck 用于 Shell 脚本静态分析，未安装时 Reviewer 会自动跳过此检查，不影响基本功能。
+### 2. 配置 LLM
 
-### 配置
+编辑 `config.yaml`（参考 `config.yaml.example`）：
+- **API 模式**: 支持 OpenAI 兼容接口。
+- **Claude 模式**: 若使用 `--claude-cli`，需先安装 `claude` 命令行工具。
 
-编辑 `config.yaml`：
-
-```yaml
-llm:
-  api_url: "https://your-llm-api/v1/chat/completions"
-  api_key: "your-api-key"
-  model: "model-name"
-  temperature: 0.3
-  max_tokens: 32768
-
-designer:
-  concurrency: 2  # 并发 LLM 调用数
-
-runner:
-  base_image: "openeuler:24.03-lts-sp1"
-  test_image: "oetest:latest"
-  max_rounds: 20
-```
-
-### 运行
+### 3. 启动测试生成
 
 ```bash
+# 基础运行（分析接口并生成测试）
 python main.py --project ./workspace/your_project
+
+# 增强模式（启用覆盖率驱动 + 代码审查 + 容器复用）
+python main.py --project ./workspace/your_project --coverage --review --reuse-container
 ```
 
-输出目录：`workspace/your_project_test/`
+## 开发约定
 
-## 核心流程
+- **常量管理**: 严禁在 `agents/` 中硬编码字符串。所有跨模块常量必须定义在 `constants.py`。
+- **源码保护**: 系统严禁修改 `workspace/` 下的原始项目源码，所有变更仅限生成的测试目录。
+- **数据流动**: 必须通过 `models.py` 中的 `from_dict` 方法实例化数据对象，确保字段完整性。
 
-详见 [docs/pipeline.md](docs/pipeline.md)（流程图 + 数据契约矩阵）。
+## 许可证
 
-### API vs CLI 差异
-
-| 环节 | API（C 库函数） | CLI（命令行工具） |
-|------|----------|----------|
-| **检测** | `.h` 中非 static 函数 | 含 `main()` 的 `.c` + getopt 调用 |
-| **分析 prompt** | `analyzer.md` | `analyzer_cli.md` |
-| **上下文注入** | 签名 + 实现 + 调用示例 | 跳过（注入 CLI 测试策略） |
-| **输出文件** | `.c` | `.sh` |
-| **编译** | clang + 链接系统库 | 无 |
-| **执行** | `./binary` | `bash file.sh` |
-| **容器依赖** | `xxx-devel` 包 | 二进制包本身 |
-
-> **设计原则**: 只在 Analyzer 和 Designer 生成阶段区分 API/CLI；Reviewer、Runner、Orchestrator 通过文件扩展名（`.c`/`.sh`）自动分流，新增接口类型无需改下游代码。
-
-## 生成用例规范
-
-- C 测试：必须 `#include "../lib/lib_test.h"`，使用 `TEST_ASSERT`、`TEST_START`、`TEST_END` 宏
-- Shell 测试：必须 `source "../lib/lib_test.sh"`，使用 `assert_eq`、`assert_succ`、`assert_fail`、`test_start`、`test_end`
-- 每个文件 ≤ 5 个测试点，≤ 150 行
-- 先写 `main()` 再写辅助函数，防止 LLM 截断
-- 禁止 `TEST_ASSERT(1, ...)` 假通过
-
-## 扩展测试类型
-
-新增一种测试类型（如 `sec` 安全测试），只需两步：
-
-1. 创建 `skills/sec/guide.md`（包含生成指南和典型场景）
-2. 在 `constants.py` 的 `TEST_CATEGORIES` 字典中加一行
-
-Designer、Reviewer 自动适配，无需改其他代码。
-
-## 开发
-
-### 代码质量
-
-```bash
-# lint 检查
-.venv/bin/ruff check .
-
-# 自动修复
-.venv/bin/ruff check . --fix
-```
-
-### 状态恢复
-
-中断后重跑会自动从 `state.json` 恢复：
-- 已有 `interfaces.json` → 跳过 Analyzer
-- 已有测试文件且无 feedback → 跳过 Designer
-- `current_round` 记录当前轮次
-
-### 日志
-
-- 文件日志：`logs/caesar.log`（RotatingFileHandler，10MB × 5 备份）
-- 控制台同步输出
-- 实时查看：`tail -f logs/caesar.log`
+[Your License Here]

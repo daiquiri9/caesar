@@ -2,32 +2,37 @@
 
 ## 已支持
 
-### 用户空间 C 库
-- 公开 API 从 `.h` 头文件自动提取
-- 四层过滤：static → visibility(hidden) → .h-only → 非库目录排除
-- 自动生成 fun/abn 测试用例（C + Shell）
-- Docker 容器内编译执行 + LLVM 覆盖率插桩
-- 代表项目：libcap
+### 1. 用户空间 C 库 (API-based)
+- **多层接口提取**: 基于 tree-sitter 自动解析 `.h` 声明，过滤 static/hidden 接口。
+- **结构化上下文**: 自动追溯自定义类型（struct/enum）定义、宏常量及项目内真实的调用示例（Grep-based Context）。
+- **生命周期分组**: 自动识别 CRUD 关联接口并聚合成测试单元。
+- **闭环修复**: 编译/执行失败后进入 Classifier 归因并由 Designer 定向修复。
+
+### 2. 命令行工具 (CLI-based)
+- **静态提取**: 识别 `main()` 函数、解析 `getopt`/`getopt_long` 定义的选项与子命令。
+- **动态探测**: 自动执行 `--help` 抓取 usage 文本辅助生成。
+- **Shell 测试框架**: 生成基于 `lib_test.sh` 的规范脚本，支持断言、超时隔离与崩溃诊断。
+
+### 3. 质量与诊断 (Quality & Diagnostics)
+- **ASan 集成**: 自动开启 AddressSanitizer 检测内存泄漏、堆栈溢出。
+- **双层崩溃捕获**: 结合 `signal handler` 堆栈打印与 `LIBC_FATAL_STDERR_=1`。
+- **缺陷定责 Agent**: Classifier Agent 自动区分“测试用例写错”与“发现源码 Bug”。
+
+### 4. 覆盖率驱动 (Coverage-driven)
+- **OE 源码支持**: 自动处理 src.rpm，执行 `rpmbuild -bp` 准备带补丁的插桩环境。
+- **精确打击**: 分析未覆盖分支，定向生成针对性用例以弥补覆盖率缺口。
 
 ---
 
-## 待支持
+## 待支持 (Future Works)
 
-### CLI 工具类项目
-- **特征**：对外接口是命令行参数（`argv`），不是 C 函数签名
-- **挑战**：入口在 `.c` 的 `main()` 中，参数解析用 `getopt` 等，`.h` 里提取不到
-- **方案思路**：
-  - 识别 `progs/` 或项目根的 `main()` 入口
-  - 解析 `getopt`/`argp` 参数定义，提取子命令和选项
-  - 生成 shell 脚本测试（调用编译后的二进制）
-- **代表项目**：coreutils, sudo(progs), capsh
+### 1. 内核驱动/模块类项目
+- **挑战**: 依赖 `<linux/*.h>` 且需要特定的内核构建环境（`make -C /lib/modules/...`）。
+- **方案**: 识别 `ioctl` handler 和 `sysfs` 属性，在带内核头的专有容器或 VM 中编译，通过用户空间程序调用设备节点进行测试。
 
-### 内核驱动/模块类项目
-- **特征**：依赖 `<linux/*.h>` 内核头文件，无法在用户空间编译
-- **挑战**：需要内核构建环境（`make -C /lib/modules/...`），无法用普通 Docker
-- **方案思路**：
-  - 识别 `module_init`/`module_exit` 入口
-  - 提取 `ioctl` handler、`sysfs` 属性等对外接口
-  - 测试方式：用户空间通过 `/dev/` 设备节点 + `ioctl` 调用
-  - 构建环境：带内核头的专用 Docker 镜像或 VM
-- **代表项目**：设备驱动，netfilter 模块
+### 2. 跨文件逻辑追踪
+- **现状**: 目前上下文提取主要局限于头文件和同名 `.c` 文件的简单 Grep。
+- **优化**: 引入静态分析索引（如 clangd-index 或 global），实现真正的跨文件符号追溯，解决复杂对象初始化问题。
+
+### 3. 多端点模型协同
+- **方案**: 引入“模型投票”或“专家模型分工”（例如 DeepSeek 用于逻辑分析，Claude 用于编码实现），进一步提升首次生成通过率。

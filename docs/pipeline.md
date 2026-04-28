@@ -1,182 +1,106 @@
 # Caesar Pipeline 流程详解
 
-## 总览
+## 1. 宏观流程 (Top-level Workflow)
 
-```
-┌─────────┐     ┌──────────┐     ┌──────────┐     ┌────────┐
-│ Designer │ ──→ │ Auto-Fix │ ──→ │ Reviewer │ ──→ │ Runner │
-│          │     │ (0 token)│     │          │     │        │
-└─────────┘     └──────────┘     └──────────┘     └────────┘
-     ↑                                │  fail           │  fail
-     │                                ↓                 ↓
-     └──────────── feedback ──────────┴─────────────────┘
-```
+Caesar 采用“单次分析 + 分组迭代 + 全量验证 + 覆盖率补充”的策略。
 
-最多循环 `max_rounds`（默认 20）轮。任一轮 Runner 全部通过 → 成功退出。
-
----
-
-## 阶段 1: Designer
-
-### 入口判断
-
-```
-feedback 存在?
-  ├─ 是 → 修复模式 (_fix_test_cases)
-  └─ 否 → 磁盘已有 .c 文件?
-              ├─ 是 → 跳过 Designer，直接进 Reviewer
-              └─ 否 → 全量生成模式 (_generate_all)
-```
-
-### 全量生成模式
-
-逐接口 × 逐类型（fun/abn）并发生成：
-
-```
-对每个 (interface, category):
-  1. _generate_text()   → 调用 LLM 生成 .md 文本设计
-  2. _generate_code()   → 将 .md 内容喂给 LLM，生成 .c/.sh 代码
-  3. _write_test_files() → 写入文件（文件名从 interface+category 推导，忽略 LLM 返回的 id）
-```
-
-### 修复模式
-
-根据 feedback 的 `interface` 字段定位需要修复的用例：
-
-```
-对每个 issue:
-  ├─ 有 interface → 定向重新生成该接口的用例
-  └─ 无 interface → 跳过并 WARNING（不触发全量重生成）
-```
-
-### 文件命名
-
-统一由 `test_file_prefix(interface, category)` 决定：
-```
-test_{sanitize(interface)}_{category}.NNN.{c|md}
-例: test_uuid_clear_fun.001.c
+```mermaid
+graph TD
+    Start((开始)) --> Analyzer[Analyzer: 提取接口/CLI]
+    Analyzer --> Grouper[Grouper: 逻辑分组]
+    Grouper --> LoopStart{开始组迭代}
+    
+    subgraph "组内闭环 (Per-Group Loop)"
+        LoopStart --> Designer[Designer: 生成设计与代码]
+        Designer --> AutoFix[Auto-Fix: 规则修复]
+        AutoFix --> Reviewer[Reviewer: 静态检查+LLM审查]
+        Reviewer -- Pass --> Runner[Runner: 容器执行]
+        Reviewer -- Fail --> Designer
+        Runner -- Fail --> Classifier[Classifier: 失败归因]
+        Classifier --> Designer
+    end
+    
+    Runner -- Group Pass --> NextGroup{所有组完成?}
+    NextGroup -- No --> LoopStart
+    NextGroup -- Yes --> FinalVerify[Final Runner: 全量集成验证]
+    
+    FinalVerify -- Fail --> FinalFix[全量回环修复]
+    FinalVerify -- Pass --> Coverage[Coverage: 覆盖率分析]
+    
+    Coverage -- 有缺口 --> TargetedGen[Designer: 精确打击未覆盖分支]
+    TargetedGen --> FinalVerify
+    Coverage -- 满意 --> End((结束))
 ```
 
 ---
 
-## 阶段 2: Auto-Fix（0 token）
+## 2. 核心阶段详解
 
-在 Designer 输出后、Reviewer 之前，自动修复已知的确定性问题：
+### 2.1 Analyzer (初始化阶段)
+- **C API**: 基于 tree-sitter 解析 `.h`，提取函数签名、注释说明。
+- **CLI**: 检测 `main` 函数、`getopt` 调用，甚至自动执行 `--help` 获取用法。
+- **产物**: `interfaces.json` (InterfaceCatalog)。
 
-- 缺少 POSIX 头文件 → 自动补 `#include`
-- clang-tidy 可自动修的问题 → `--fix`
+### 2.2 Grouper (策略阶段)
+- **逻辑**: 避免孤立测试单个函数。LLM 将有关联的接口（如 `open/read/write/close`）聚合成组。
+- **优势**: 提高测试用例的业务深度，减少冗余的初始化代码。
 
----
+### 2.3 Designer (生成阶段)
+- **多模态**: C 接口生成 `.c` (基于 lib_test.h)，CLI 接口生成 `.sh` (基于 lib_test.sh)。
+- **上下文注入**: 利用 `Knowledge` 模块注入项目特定的宏、全局变量定义及调用示例。
+- **两步走**: 
+    1. 生成 `test_*.md` (Text Design)
+    2. 生成 `test_*.c/sh` (Implementation)
 
-## 阶段 3: Reviewer
+### 2.4 Auto-Fixer (快速修正)
+- **原理**: 不消耗 Token，基于 `rules.py` 的正则规则库。
+- **任务**: 修复 LLM 常犯的低级错误（如遗漏 `<sys/types.h>`、错误的宏语法等）。
 
-### 四阶段检查
+### 2.5 Reviewer (拦截阶段)
+- **确定性检查 (0 Token)**: 
+    - 语法检查 (`bash -n`)
+    - 静态分析 (`shellcheck`)
+    - 模板一致性（是否包含必要的宏和头文件）
+- **LLM 审查**: 仅在静态检查通过后触发，关注逻辑错误、资源泄露。
 
-```
-阶段 1: 覆盖性（确定性，0 token）
-  ├─ 每个接口是否有 fun + abn 测试文件
-  ├─ .md 是否有对应 .c/.sh（missing_pair）
-  └─ .md 测试点数量 vs .c @test_point 数量（design_code_mismatch）
-
-阶段 2: 静态语法（确定性，0 token）
-  ├─ C 文件: 正则检查 #include、main()、TEST_ASSERT
-  ├─ Shell 文件: bash -n 语法检查 + ShellCheck
-  └─ 反模式检测: 恒真断言、compare==±1、longjmp 等
-
-阶段 3: 知识库匹配（确定性，0 token）
-  └─ 历史轮次积累的已知错误模式回查
-
-阶段 4: LLM 语义审查
-  ├─ 前置条件: 阶段 1-3 无任何 issue（有则跳过，省 token）
-  ├─ 每个 .c/.sh 文件独立调用 LLM（3 并发）
-  ├─ 只接受 100% 确定的缺陷，禁止推测性意见
-  └─ 无 severity 分级：报了就是必须修的
-```
-
-### 判定逻辑
-
-```
-issue 数量 > 0 → status = "fail" → feedback 交回 Designer
-issue 数量 = 0 → status = "pass" → 进入 Runner
-```
-
-没有 severity 分级。所有报出的 issue 都是必须修复的确定性缺陷。
+### 2.6 Runner & Classifier (执行与反馈)
+- **隔离环境**: Docker 容器内编译与执行，支持 ASan/UBSan 崩溃诊断。
+- **Classifier (归因)**: 当测试失败时，LLM 分析日志判断：
+    - **Test Issue**: 测试脚本写错了 -> 返回 Designer 修复。
+    - **Environment Issue**: 缺少依赖库 -> 记录到环境配置。
+    - **Potential Bug**: 发现源码漏洞 -> 标记并记录。
 
 ---
 
-## 阶段 4: Runner
+## 3. 覆盖率驱动 (Precision Strike)
 
-在 Docker 容器中编译并执行所有测试文件。
-
-```
-对每个测试文件:
-  1. 编译 (.c → 可执行文件)
-  2. 执行（超时保护）
-  3. 检查退出码
-
-结果:
-  ├─ 全部通过 → PASS → 生成最终报告 → 流程结束
-  ├─ 有失败    → FAIL → failures 作为 feedback 交回 Designer
-  └─ 基础设施错误（镜像构建失败等）→ 抛异常终止，不重试
-```
+当全量测试通过后，系统进入覆盖率优化模式：
+1. **收集**: 执行 `llvm-cov` / `gcov` 获取行、分支覆盖率。
+2. **分析**: 识别已通过测试未覆盖的代码段（Dead Code / Rare Paths）。
+3. **定向生成**: Designer 接收未覆盖代码段作为 Context，专门针对这些路径编写用例。
 
 ---
 
-## 循环分支总结
+## 4. 数据契约 (Data Contracts)
 
-```
-第 N 轮
-  │
-  ├── Designer
-  │     ├── 无 feedback + 磁盘有文件 → 跳过
-  │     ├── 无 feedback + 磁盘无文件 → 全量生成
-  │     ├── 有 feedback              → 按 interface 定向修复
-  │     └── 异常                     → 记录错误，continue 下一轮
-  │
-  ├── Auto-Fix（0 token）
-  │
-  ├── Reviewer
-  │     ├── skip_reviewer = true → 跳过（仅从 reviewed/runner_error 恢复的首轮）
-  │     ├── 有 issue → feedback = issues, continue 回 Designer ←┐
-  │     └── 无 issue → 进入 Runner                              │
-  │                                                              │
-  ├── Runner                                                     │
-  │     ├── 全部通过    → 生成报告，return True                  │
-  │     ├── 有失败      → feedback = failures, continue ─────────┘
-  │     └── 基础设施错误 → raise（终止流程）
-  │
-  └── 达到 max_rounds → 生成报告（含未解决问题），return False
-```
+所有 Agent 间通过 `models.py` 定义的 Dataclasses 交换数据：
+
+| 数据对象 | 生产者 | 消费者 | 说明 |
+|----------|--------|--------|------|
+| `InterfaceCatalog` | Analyzer | Grouper/Designer | 项目全量接口视图 |
+| `InterfaceGroup` | Grouper | Designer | 测试逻辑单元 |
+| `TestFileInfo` | Designer | Reviewer/Runner | 生成的文件元数据 |
+| `ReviewReport` | Reviewer | Designer/Runner | 审查发现的问题列表 |
+| `RunReport` | Runner | Classifier | 执行结果与错误日志 |
+| `Knowledge` | Knowledge | Designer | 项目特定知识（宏、类型） |
 
 ---
 
-## 数据契约
+## 5. 状态恢复 (Checkpoints)
 
-整条管道中的 issue 数据结构统一为 `ReviewIssue`：
+系统在 `workspace/[project]_test/state.json` 中实时持久化状态：
+- **已完成的分组**: `completed_groups`
+- **当前轮次**: `current_round`
+- **历史反馈**: 记录每轮的失败原因，避免 Designer 重蹈覆辙。
 
-```python
-@dataclass
-class ReviewIssue:
-    type: str          # "coverage_gap" | "missing_pair" | "design_code_mismatch" | "logic_error" | ...
-    detail: str = ""
-    file: str = ""
-    interface: str = ""
-    suggestion: str = ""
-```
-
-- **无 severity 字段** — 报了就是必须修的
-- `_warn_dropped_fields()` 检测 LLM 返回的未知字段并 WARNING
-- 契约测试 `tests/test_models.py` 验证 round-trip 完整性
-
-## 确定性检查 vs LLM 检查
-
-| 检查项 | 方法 | token |
-|--------|------|:-----:|
-| 接口覆盖率 | 文件名匹配 | 0 |
-| .md↔.c 配对 | 文件存在性 | 0 |
-| .md↔.c 测试点一致 | `@test_point` 计数 | 0 |
-| 语法正确性 | 正则 + bash -n + ShellCheck | 0 |
-| 反模式 | 正则匹配 | 0 |
-| 知识库回查 | 字符串匹配 | 0 |
-| 头文件补全 | Auto-Fix | 0 |
-| 逻辑正确性 | LLM（仅在 1-3 无 issue 时触发） | ✓ |
+中断后只需重新运行 `main.py`，Orchestrator 会自动从最后一个 Checkpoint 恢复。
