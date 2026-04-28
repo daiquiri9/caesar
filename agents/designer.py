@@ -93,10 +93,7 @@ class DesignerAgent(BaseAgent):
         """将组级文本设计拆分为每个用例独立的文本。
 
         按 '# Test Case:' 分隔符切割。如果切不出 n_cases 段，
-        回退到整段复制（保持旧行为）。
-
-        Returns:
-            长度为 n_cases 的列表，每项是对应用例的文本。
+        回退到整段复制（保持兼容）。
         """
         if not text_content or n_cases <= 0:
             return [text_content] * max(n_cases, 1)
@@ -112,9 +109,9 @@ class DesignerAgent(BaseAgent):
         if len(parts) == n_cases:
             return parts
 
-        # 切不出匹配数量 → 整体复制（保持旧行为，但 log 一下）
+        # 切不出匹配数量 → 整体复制
         logger.debug(
-            f"[Designer] text split mismatch: {len(parts)} parts vs {n_cases} cases, "
+            f"[Designer] text split: {len(parts)} parts vs {n_cases} cases, "
             f"falling back to full text"
         )
         return [text_content] * n_cases
@@ -206,7 +203,6 @@ class DesignerAgent(BaseAgent):
 
         # 规范化字段名，对齐 _write_test_files 的输入契约
         ext = "sh" if iface.type == INTERFACE_TYPE_CLI else "c"
-        # 将组级文本拆分为每个用例独立的部分
         per_case_texts = self._split_group_text(text_content, len(supplement_cases))
         for i, tc in enumerate(supplement_cases):
             tc.setdefault("interface", iface_name)
@@ -215,6 +211,8 @@ class DesignerAgent(BaseAgent):
             tc.setdefault("category", "abn")
             if not tc.get("text_content"):
                 tc["text_content"] = per_case_texts[i]
+            # 模块 D: iface_type 从 code_type 推导
+            tc["iface_type"] = INTERFACE_TYPE_CLI if tc.get("code_type") == "sh" else "api"
 
         os.makedirs(output_dir, exist_ok=True)
         self.deploy_libs(output_dir)
@@ -430,21 +428,8 @@ class DesignerAgent(BaseAgent):
                 )
                 if not code_result:
                     logger.warning(
-                        f"[Designer] 分组代码生成失败: {group.name}/{cat}"
+                        f"[Designer] 分组代码生成失败: {group.name}/{cat}，跳过"
                     )
-                    # 至少写文本
-                    iface_type = INTERFACE_TYPE_CLI if is_cli else "api"
-                    tc_id = make_test_prefix(safe_name, cat, iface_type) + ".001"
-                    ext = "sh" if is_cli else "c"
-                    written = self._write_test_files(
-                        [{"id": tc_id, "category": cat,
-                          "interface": group.name,
-                          "iface_type": iface_type,
-                          "text_content": text_content,
-                          "code_content": "", "code_type": ext}],
-                        output_dir,
-                    )
-                    all_written.extend(written)
                     continue
 
                 # 处理 LLM 返回
@@ -453,14 +438,15 @@ class DesignerAgent(BaseAgent):
                 else:
                     test_cases = code_result.get("test_cases", [])
 
-                # 将组级文本拆分为每个用例独立的部分
+                # 模块 B: 拆分组级文本为逐用例
                 per_case_texts = self._split_group_text(text_content, len(test_cases))
                 for i, tc in enumerate(test_cases):
                     if not tc.get("text_content"):
                         tc["text_content"] = per_case_texts[i]
                     tc["category"] = cat
                     tc["interface"] = group.name
-                    tc["iface_type"] = INTERFACE_TYPE_CLI if is_cli else "api"
+                    # 模块 D: iface_type 从 code_type 推导
+                    tc["iface_type"] = INTERFACE_TYPE_CLI if tc.get("code_type") == "sh" else "api"
 
                 written = self._write_test_files(test_cases, output_dir)
                 all_written.extend(written)
@@ -682,7 +668,7 @@ class DesignerAgent(BaseAgent):
             cmd = interface.command or interface.name
             system_prompt = system_prompt.replace("{{COMMAND}}", cmd)
         user_message += f"""
-请返回 JSON（**只返回一个用例**，将所有测试点放在一个 code_content 中）:
+请返回 JSON:
 ```json
 {{
   "test_cases": [
@@ -692,7 +678,7 @@ class DesignerAgent(BaseAgent):
       "interface": "{iface_name}",
       "description": "{cat_desc.get(category, category)}",
       "code_type": "{code_type_hint}",
-      "code_content": "一个完整的综合测试脚本/程序，覆盖设计方案中的所有测试点"
+      "code_content": "完整的可执行代码"
     }}
   ]
 }}
@@ -959,14 +945,6 @@ Return JSON:
             iface_type = tc.get("iface_type", "")
             tc_id = make_test_prefix(safe_name, category, iface_type) + f".{seq:03d}"
 
-            # 写入文本用例
-            md_filename = f"{tc_id}.md"
-            md_path = os.path.join(output_dir, md_filename)
-            if text_content:
-                with self._write_lock, open(md_path, "w", encoding="utf-8") as f:
-                    f.write(text_content)
-                written.append({"filename": md_filename, "type": "md"})
-
             # 写入自动化用例
             code_ext = ".c" if code_type == "c" else ".sh"
             code_filename = f"{tc_id}{code_ext}"
@@ -974,21 +952,41 @@ Return JSON:
             if not code_content:
                 avail_keys = [k for k in tc if k not in ("interface", "category", "text_content")]
                 logger.warning(
-                    f"[Designer] {tc_id}: code_content 为空，跳过代码写入。"
+                    f"[Designer] {tc_id}: code_content 为空，跳过整条 tc。"
                     f" LLM 返回的 keys: {avail_keys}"
                 )
-            if code_content:
-                with self._write_lock:
-                    with open(code_path, "w", encoding="utf-8") as f:
-                        f.write(code_content)
-                    if code_type == "sh":
-                        os.chmod(code_path, 0o755)
-                written.append({
-                    "filename": code_filename,
-                    "type": code_type,
-                    "dependencies": tc.get("dependencies", []),
-                })
+                seq += 1
+                continue  # 模块 C: 不写残缺产物
+
+            # 写入文本用例（仅当代码也存在时）
+            md_filename = f"{tc_id}.md"
+            md_path = os.path.join(output_dir, md_filename)
+            if text_content:
+                with self._write_lock, open(md_path, "w", encoding="utf-8") as f:
+                    f.write(text_content)
+                written.append({"filename": md_filename, "type": "md"})
+
+            with self._write_lock:
+                with open(code_path, "w", encoding="utf-8") as f:
+                    f.write(code_content)
+                if code_type == "sh":
+                    os.chmod(code_path, 0o755)
+            written.append({
+                "filename": code_filename,
+                "type": code_type,
+                "dependencies": tc.get("dependencies", []),
+            })
             seq += 1
+
+        # 模块 C: md/code 配对校验
+        md_ids = {w["filename"].rsplit(".", 1)[0] for w in written if w["type"] == "md"}
+        code_ids = {w["filename"].rsplit(".", 1)[0] for w in written if w["type"] != "md"}
+        orphan_md = md_ids - code_ids
+        orphan_code = code_ids - md_ids
+        if orphan_md:
+            logger.warning(f"[Designer] 孤儿 .md (无代码): {orphan_md}")
+        if orphan_code:
+            logger.warning(f"[Designer] 孤儿代码 (无 .md): {orphan_code}")
 
         if written:
             names = ", ".join(w["filename"] for w in written)

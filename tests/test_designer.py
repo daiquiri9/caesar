@@ -189,13 +189,55 @@ class TestWriteTestFiles:
         result = self.agent._write_test_files([], self.tmpdir)
         assert result == []
 
+    def test_empty_code_skips_entire_tc(self):
+        """code_content 为空时不产生任何文件（不写残缺 .md）"""
+        test_cases = [{
+            "id": "test_attr_get",
+            "category": "fun",
+            "interface": "attr_get",
+            "code_type": "c",
+            "code_content": "",
+            "text_content": "# Test design\nTest attr_get",
+        }]
+        result = self.agent._write_test_files(test_cases, self.tmpdir)
+        assert len(result) == 0
+
+    def test_iface_type_from_code_type_sh(self):
+        """code_type=sh 的 tc 应得到 test_cli_ 前缀"""
+        test_cases = [{
+            "category": "fun",
+            "interface": "attr_get",
+            "iface_type": "cli",  # 由 code_type=sh 推导
+            "code_type": "sh",
+            "code_content": "#!/bin/bash\nexit 0",
+        }]
+        self.agent._valid_interfaces = {"attr_get"}
+        result = self.agent._write_test_files(test_cases, self.tmpdir)
+        code_files = [r for r in result if r["type"] == "sh"]
+        assert len(code_files) == 1
+        assert code_files[0]["filename"].startswith("test_cli_")
+
+    def test_iface_type_from_code_type_c(self):
+        """code_type=c 的 tc 应得到 test_api_ 前缀"""
+        test_cases = [{
+            "category": "fun",
+            "interface": "attr_get",
+            "iface_type": "api",
+            "code_type": "c",
+            "code_content": "int main() { return 0; }",
+        }]
+        result = self.agent._write_test_files(test_cases, self.tmpdir)
+        code_files = [r for r in result if r["type"] == "c"]
+        assert len(code_files) == 1
+        assert code_files[0]["filename"].startswith("test_api_")
+
 
 # ============================================================
 # _split_group_text
 # ============================================================
 
 class TestSplitGroupText:
-    """_split_group_text: 组级文本拆分为每个用例独立的部分"""
+    """_split_group_text: 组级文本拆分"""
 
     def test_exact_split(self):
         """3 个用例应拆出 3 段"""
@@ -211,7 +253,6 @@ class TestSplitGroupText:
         assert "Test A" in parts[0]
         assert "Test B" in parts[1]
         assert "Test C" in parts[2]
-        # 每段只包含自己的内容
         assert "Test B" not in parts[0]
 
     def test_mismatch_fallback(self):
