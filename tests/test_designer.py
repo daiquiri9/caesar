@@ -189,8 +189,8 @@ class TestWriteTestFiles:
         result = self.agent._write_test_files([], self.tmpdir)
         assert result == []
 
-    def test_empty_code_skips_entire_tc(self):
-        """code_content 为空时不产生任何文件（不写残缺 .md）"""
+    def test_empty_code_writes_md_only(self):
+        """code_content 为空时仍写 .md（保留设计文档）"""
         test_cases = [{
             "id": "test_attr_get",
             "category": "fun",
@@ -200,7 +200,10 @@ class TestWriteTestFiles:
             "text_content": "# Test design\nTest attr_get",
         }]
         result = self.agent._write_test_files(test_cases, self.tmpdir)
-        assert len(result) == 0
+        md_files = [r for r in result if r["type"] == "md"]
+        code_files = [r for r in result if r["type"] != "md"]
+        assert len(md_files) == 1
+        assert len(code_files) == 0
 
     def test_iface_type_from_code_type_sh(self):
         """code_type=sh 的 tc 应得到 test_cli_ 前缀"""

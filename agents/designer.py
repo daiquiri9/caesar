@@ -949,16 +949,8 @@ Return JSON:
             code_ext = ".c" if code_type == "c" else ".sh"
             code_filename = f"{tc_id}{code_ext}"
             code_path = os.path.join(output_dir, code_filename)
-            if not code_content:
-                avail_keys = [k for k in tc if k not in ("interface", "category", "text_content")]
-                logger.warning(
-                    f"[Designer] {tc_id}: code_content 为空，跳过整条 tc。"
-                    f" LLM 返回的 keys: {avail_keys}"
-                )
-                seq += 1
-                continue  # 模块 C: 不写残缺产物
 
-            # 写入文本用例（仅当代码也存在时）
+            # 写入文本用例（始终保留设计文档）
             md_filename = f"{tc_id}.md"
             md_path = os.path.join(output_dir, md_filename)
             if text_content:
@@ -966,16 +958,24 @@ Return JSON:
                     f.write(text_content)
                 written.append({"filename": md_filename, "type": "md"})
 
-            with self._write_lock:
-                with open(code_path, "w", encoding="utf-8") as f:
-                    f.write(code_content)
-                if code_type == "sh":
-                    os.chmod(code_path, 0o755)
-            written.append({
-                "filename": code_filename,
-                "type": code_type,
-                "dependencies": tc.get("dependencies", []),
-            })
+            # 写入代码（空时仅 warning，不阻断）
+            if code_content:
+                with self._write_lock:
+                    with open(code_path, "w", encoding="utf-8") as f:
+                        f.write(code_content)
+                    if code_type == "sh":
+                        os.chmod(code_path, 0o755)
+                written.append({
+                    "filename": code_filename,
+                    "type": code_type,
+                    "dependencies": tc.get("dependencies", []),
+                })
+            else:
+                avail_keys = [k for k in tc if k not in ("interface", "category", "text_content")]
+                logger.warning(
+                    f"[Designer] {tc_id}: code_content 为空，仅写入 .md。"
+                    f" LLM 返回的 keys: {avail_keys}"
+                )
             seq += 1
 
         # 模块 C: md/code 配对校验
