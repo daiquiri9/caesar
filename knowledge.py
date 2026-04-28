@@ -106,17 +106,7 @@ _EXTRACTION_RULES: list[tuple[re.Pattern, str, str | None]] = [
     (re.compile(r"TEST_ASSERT\s*\(\s*1\s*,", re.I),
      PATTERN_ASSERTION_LOGIC,
      "TEST_ASSERT(1, ...) 永远通过，是无效断言"),
-    # symlink xattr 环境限制（比通用 PATTERN_RUNTIME_ENV 优先，生成精准 lesson）
-    (re.compile(
-        r"(?:symlink|link|lnk).*(?:Operation not (?:permitted|supported)|not permitted)"
-        r"|(?:Operation not (?:permitted|supported)|not permitted).*(?:symlink|link|lnk)",
-        re.I,
-    ),
-     PATTERN_SYMLINK_ENV,
-     "Linux 内核不允许对 symlink 设置 user.* xattr (Operation not permitted)。"
-     " 不要生成对 symlink 执行 setfattr/setxattr 的测试用例。"
-     " 若需测试 symlink 场景，仅测试通过 symlink 读取/跟随目标文件的 xattr。"),
-    # 通用环境限制（symlink 规则未命中时的兜底）
+    # 环境限制导致的反复失败（symlink xattr、权限不足等）
     (re.compile(
         r"ATTR_DONTFOLLOW|XATTR_NOFOLLOW|Operation not supported|"
         r"Permission denied|not permitted|not supported on",
@@ -203,21 +193,25 @@ def extract_knowledge(
     issues: list[dict],
     source: str,
     round_num: int,
+    llm_client=None,
 ) -> list[dict]:
     """从 reviewer/runner 的 issues 中提取知识条目
 
-    使用确定性规则匹配，不依赖 LLM。
+    使用确定性规则匹配已知模式（0 token），对未命中的失败
+    通过 LLM 自动归纳 lesson（可选，需传入 llm_client）。
 
     Args:
         issues: reviewer 的 issues 或 runner 的 failures
         source: 来源标识，如 "reviewer" 或 "runner"
         round_num: 当前轮次
+        llm_client: 可选 LLM 客户端，用于自动提取未命中规则的 lesson
 
     Returns:
         提取到的知识条目列表
     """
     new_entries: list[dict] = []
     seen: set[tuple[str, str]] = set()  # (api, pattern) 去重
+    unmatched: list[dict] = []  # 未命中 regex 的 issue，待 LLM 处理
 
     for issue in issues:
         if not isinstance(issue, dict):
@@ -247,6 +241,7 @@ def extract_knowledge(
                 if len(parts) >= 2:
                     api = "_".join(parts[:-1]).split(".")[0]
 
+        matched = False
         for pattern_re, pattern_name, lesson_template in _EXTRACTION_RULES:
             if pattern_re.search(text):
                 key = (api, pattern_name)
@@ -276,9 +271,100 @@ def extract_knowledge(
                         "source": f"{source}:round_{round_num}",
                         "round": round_num,
                     })
+                matched = True
+                break  # 一条 issue 只匹配第一个命中的规则
+
+        if not matched:
+            unmatched.append({"api": api, "text": text.strip(), "issue": issue})
+
+    # ── LLM fallback: 对未命中 regex 的失败自动归纳 lesson ──
+    if unmatched and llm_client:
+        llm_entries = _extract_knowledge_via_llm(unmatched, llm_client, source, round_num, seen)
+        new_entries.extend(llm_entries)
 
     return new_entries
 
+
+PATTERN_LLM_INFERRED = "llm_inferred"
+
+_LLM_EXTRACT_PROMPT = """\
+你是一个测试工程专家。以下是若干测试失败记录，请从中提取可复用的教训。
+
+要求：
+1. 每条教训必须是**可操作的具体建议**（不要只描述错误现象）
+2. 教训应帮助 LLM 在下次生成测试时**避免相同错误**
+3. 每条教训不超过 2 句话
+4. 若多条失败属于同一根因，合并为一条教训
+5. 返回 JSON 数组，每个元素: {"api": "<接口名>", "lesson": "<教训>"}
+   - api: 该教训关联的接口名，若为通用教训则留空 ""
+
+失败记录:
+{failures}
+
+只返回 JSON 数组，不要其他内容。
+"""
+
+
+def _extract_knowledge_via_llm(
+    unmatched: list[dict],
+    llm_client,
+    source: str,
+    round_num: int,
+    seen: set[tuple[str, str]],
+) -> list[dict]:
+    """通过 LLM 自动归纳未命中 regex 的失败教训。
+
+    将未匹配的 issue 批量发给 LLM，由 LLM 自动分类、合并、生成结构化 lesson。
+    """
+    # 构造失败摘要（每条限制关键信息，避免 prompt 过长）
+    failure_lines = []
+    for item in unmatched:
+        api = item["api"]
+        text = item["text"]
+        # 取错误文本的前几行（这里仅用于 LLM 输入摘要，不是数据截断）
+        error_preview = "\n".join(text.split("\n")[:6])
+        failure_lines.append(f"- 文件: {api}\n  错误:\n  {error_preview}")
+
+    failures_text = "\n\n".join(failure_lines)
+    prompt = _LLM_EXTRACT_PROMPT.format(failures=failures_text)
+
+    try:
+        result = llm_client.chat_json([{"role": "user", "content": prompt}])
+    except Exception as e:
+        logger.warning(f"[Knowledge] LLM 提取失败: {e}")
+        return []
+
+    if not isinstance(result, list):
+        # 可能 LLM 返回了 {"lessons": [...]}
+        if isinstance(result, dict):
+            result = result.get("lessons", result.get("entries", []))
+        if not isinstance(result, list):
+            logger.warning(f"[Knowledge] LLM 返回格式异常: {type(result)}")
+            return []
+
+    entries = []
+    for item in result:
+        if not isinstance(item, dict):
+            continue
+        api = str(item.get("api", "")).strip()
+        lesson = str(item.get("lesson", "")).strip()
+        if not lesson:
+            continue
+        key = (api, PATTERN_LLM_INFERRED)
+        if key not in seen:
+            seen.add(key)
+            entries.append({
+                "api": api,
+                "pattern": PATTERN_LLM_INFERRED,
+                "lesson": lesson,
+                "source": f"{source}:round_{round_num}:llm",
+                "round": round_num,
+            })
+
+    if entries:
+        logger.info(f"[Knowledge] LLM 自动提取 {len(entries)} 条教训 (从 {len(unmatched)} 个未匹配失败)")
+
+    return entries
 
 def merge_knowledge(
     existing: list[dict], new_entries: list[dict]

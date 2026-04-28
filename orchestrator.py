@@ -777,7 +777,7 @@ class Orchestrator:
         self, issues: list[dict], source: str, round_num: int
     ):
         """从 issues 中提取知识条目并持久化"""
-        new_entries = extract_knowledge(issues, source, round_num)
+        new_entries = extract_knowledge(issues, source, round_num, llm_client=self.llm)
         if not new_entries:
             return
         existing = load_knowledge(self.output_dir)
