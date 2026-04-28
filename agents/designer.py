@@ -775,35 +775,61 @@ class DesignerAgent(BaseAgent):
                 knowledge_block = f"\n## 已知问题（来自前序轮次，必须避免）\n\n{lessons}\n"
                 logger.info(f"[Designer] 注入 {len(api_knowledge)} 条已知问题到修复 prompt")
 
-        user_message = f"""请修复以下测试用例。项目名: {project_name}
+        # 注入 CLI --help 文本（防止修复阶段幻觉不存在的 flag）
+        usage_block = ""
+        if iface_name and catalog:
+            iface = next(
+                (i for i in catalog.interfaces if i.name == iface_name), None
+            )
+            if iface and getattr(iface, "usage", ""):
+                cmd = iface.name
+                usage_block = (
+                    f"\n## CLI Help Output (from `{cmd} --help`)\n"
+                    f"```\n{iface.usage}\n```\n"
+                    f"**ONLY use flags listed above. Using unlisted flags "
+                    f"will cause test failure.**\n"
+                )
 
-## 文件名
+        user_message = f"""Fix the following test case. Project: {project_name}
+
+## Filename
 {filename}
 
-## 问题
+## Error Report
 {issues_text}
 
-## 现有代码
+## Current Code
 ```
 {existing}
 ```
-{ctx_block}{knowledge_block}## 要求
-1. 修复所有指出的问题
-2. 返回修复后的完整代码
-3. C 代码必须 #include "../lib/lib_test.h"，Shell 必须 source "../lib/lib_test.sh"，不要自定义测试宏或函数{header_hint}
+{ctx_block}{knowledge_block}{usage_block}## Instructions
 
-返回 JSON:
+### Step 1: Diagnose Root Cause
+Before writing any code, analyze the error output and determine the ROOT CAUSE:
+- **Wrong flag/option?** Check the CLI help output above. Only use flags that actually exist.
+- **Wrong API usage?** Check the function signature and parameters in the context above.
+- **Assertion logic error?** The test expectation may be wrong, not the code under test.
+- **Environment limitation?** (e.g. Operation not permitted) → Redesign the test to avoid the limitation.
+- **Compilation error?** Check #include paths and function signatures.
+
+### Step 2: Fix
+Based on your diagnosis, rewrite the test. Do NOT just retry the same approach.
+1. Fix all reported problems
+2. Return the complete fixed code
+3. C code must #include "../lib/lib_test.h", Shell must source "../lib/lib_test.sh"{header_hint}
+
+Return JSON:
 ```json
 {{
   "test_cases": [
     {{
-      "id": "用例ID",
+      "id": "test_id",
       "category": "{'/'.join(TEST_CATEGORY_KEYS)}",
-      "interface": "接口名",
-      "description": "修改说明",
-      "code_type": "c 或 sh",
-      "text_content": "修复后的 md 内容（如有）",
-      "code_content": "修复后的完整代码"
+      "interface": "interface_name",
+      "description": "diagnosis and what was changed",
+      "code_type": "c or sh",
+      "text_content": "updated md content (if any)",
+      "code_content": "complete fixed code"
     }}
   ]
 }}
@@ -835,6 +861,7 @@ class DesignerAgent(BaseAgent):
             for tc in test_cases:
                 if orig_iface:
                     tc["interface"] = orig_iface
+                    self._valid_interfaces.add(sanitize_name(orig_iface))
                 if orig_cat:
                     tc["category"] = orig_cat
             written = self._write_test_files(test_cases, output_dir)
