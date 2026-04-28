@@ -80,7 +80,7 @@ def _extract_output_mismatch_lesson(text: str) -> str:
     if m:
         expected = m.group(1).strip()
         got = m.group(2).strip()
-        got_first_line = got.split('\n')[0][:120]
+        got_first_line = got.split('\n')[0]
         return (
             f"Command output is NOT '{expected}'. "
             f"Actual format: '{got_first_line}'. "
@@ -321,8 +321,7 @@ def _extract_knowledge_via_llm(
     for item in unmatched:
         api = item["api"]
         text = item["text"]
-        # 取错误文本的前几行（这里仅用于 LLM 输入摘要，不是数据截断）
-        error_preview = "\n".join(text.split("\n")[:6])
+        error_preview = text
         failure_lines.append(f"- 文件: {api}\n  错误:\n  {error_preview}")
 
     failures_text = "\n\n".join(failure_lines)

@@ -391,7 +391,7 @@ def extract_json_from_response(text: str) -> dict:
     except json.JSONDecodeError:
         pass
 
-    raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{text[:500]}")
+    raise ValueError(f"无法从 LLM 回复中解析 JSON:\n{text}")
 
 
 def _repair_truncated_json(text: str) -> str:
