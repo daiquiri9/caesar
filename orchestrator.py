@@ -16,6 +16,7 @@ from logging.handlers import RotatingFileHandler
 from agents.analyzer import AnalyzerAgent
 from agents.classifier import BugClassifierAgent
 from agents.designer import DesignerAgent
+from agents.reviewer import ReviewerAgent
 from agents.runner import RunnerAgent
 from auto_fixer import auto_fix_test_dir
 from constants import (
@@ -54,12 +55,14 @@ class Orchestrator:
                  reuse_container: bool = False,
                  coverage_enabled: bool = False,
                  clean: bool = False,
-                 llm_backend: str = "api"):
+                 llm_backend: str = "api",
+                 review_enabled: bool = False):
         self.project_path = os.path.abspath(project_path)
         self.project_name = os.path.basename(self.project_path)
         self.config = config
         self.max_rounds = config.get("runner", {}).get("max_rounds", 20)
         self.coverage_enabled = coverage_enabled
+        self.review_enabled = review_enabled
 
         # 输出目录: 在项目同级创建 [proj]_test/
         parent_dir = os.path.dirname(self.project_path)
@@ -93,6 +96,9 @@ class Orchestrator:
         self.designer = DesignerAgent(self.llm, prompts_dir, concurrency=concurrency)
         self.runner = RunnerAgent(self.llm, prompts_dir, config, dockerfile_path,
                                   reuse_container=reuse_container)
+        self.reviewer = ReviewerAgent(self.llm, prompts_dir) if review_enabled else None
+        if review_enabled:
+            logger.info("已启用 Reviewer Agent (--review)")
         self.classifier = BugClassifierAgent(self.llm, prompts_dir)
 
         # 覆盖率管理器
@@ -352,6 +358,17 @@ class Orchestrator:
                 )
                 all_test_files.extend(written)
                 auto_fix_test_dir(self.output_dir, self._project_headers)
+
+            # ---- Reviewer 审查（仅 --review 启用时）----
+            if self.reviewer and not group_feedback:
+                review_issues = self._run_review(group, catalog)
+                if review_issues:
+                    logger.info(
+                        f"  [Reviewer] 发现 {len(review_issues)} 个问题，交给 Designer 修复"
+                    )
+                    self._fix_and_merge(
+                        catalog, structural, review_issues, all_test_files,
+                    )
 
             # ---- 组内 run-fix 循环 ----
             prev_fail_set: set[str] = set()
@@ -732,6 +749,28 @@ class Orchestrator:
         else:
             logger.debug("[AutoFix] 无匹配规则，跳过")
         return len(fix_files)
+
+    def _run_review(
+        self, group: InterfaceGroup, catalog: InterfaceCatalog,
+    ) -> list[dict]:
+        """运行 Reviewer 审查当前分组的测试文件，返回可交给 Designer 修复的 issue 列表。"""
+        if not self.reviewer:
+            return []
+
+        all_issues: list[dict] = []
+        for iface in group.interfaces:
+            result = self.reviewer.review_interface(
+                iface.name, iface, self.output_dir, is_first_gen=True,
+            )
+            issues = result.get("issues", [])
+            if issues:
+                # 转为 Designer fix 接受的 feedback 格式
+                for issue in issues:
+                    if isinstance(issue, dict):
+                        all_issues.append(issue)
+                    else:
+                        all_issues.append(issue.to_dict())
+        return all_issues
 
     def _accumulate_knowledge(
         self, issues: list[dict], source: str, round_num: int

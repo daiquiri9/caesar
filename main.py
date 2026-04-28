@@ -94,6 +94,11 @@ def main():
         action="store_true",
         help="清除上次运行状态，从头开始（自动备份旧 state.json）",
     )
+    parser.add_argument(
+        "--review",
+        action="store_true",
+        help="启用 Reviewer Agent：Designer 生成后先审查再交给 Runner",
+    )
 
     # Claude Code 后端（与默认 API 模式互斥）
     claude_group = parser.add_mutually_exclusive_group()
@@ -157,7 +162,8 @@ def main():
                                 reuse_container=args.reuse_container,
                                 coverage_enabled=args.coverage,
                                 clean=args.clean,
-                                llm_backend=llm_backend)
+                                llm_backend=llm_backend,
+                                review_enabled=args.review)
     try:
         success = orchestrator.run()
     except Exception:
