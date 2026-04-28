@@ -809,6 +809,7 @@ Before writing any code, analyze the error output and determine the ROOT CAUSE:
 - **Wrong flag/option?** Check the CLI help output above. Only use flags that actually exist.
 - **Wrong API usage?** Check the function signature and parameters in the context above.
 - **Assertion logic error?** The test expectation may be wrong, not the code under test.
+- **Output format mismatch?** Compare expected vs actual output in the error. The command may return decorated output (headers, byte counts, metadata) instead of raw values. Parse or grep the output correctly.
 - **Environment limitation?** (e.g. Operation not permitted) → Redesign the test to avoid the limitation.
 - **Compilation error?** Check #include paths and function signatures.
 
