@@ -188,3 +188,43 @@ class TestWriteTestFiles:
         """空输入应返回空列表"""
         result = self.agent._write_test_files([], self.tmpdir)
         assert result == []
+
+
+# ============================================================
+# _split_group_text
+# ============================================================
+
+class TestSplitGroupText:
+    """_split_group_text: 组级文本拆分为每个用例独立的部分"""
+
+    def test_exact_split(self):
+        """3 个用例应拆出 3 段"""
+        text = (
+            "# Test Case: test_a.001\n## Objective\nTest A\n"
+            "---\n"
+            "# Test Case: test_a.002\n## Objective\nTest B\n"
+            "---\n"
+            "# Test Case: test_a.003\n## Objective\nTest C"
+        )
+        parts = DesignerAgent._split_group_text(text, 3)
+        assert len(parts) == 3
+        assert "Test A" in parts[0]
+        assert "Test B" in parts[1]
+        assert "Test C" in parts[2]
+        # 每段只包含自己的内容
+        assert "Test B" not in parts[0]
+
+    def test_mismatch_fallback(self):
+        """段数不匹配时回退到整体复制"""
+        text = "# Test Case: test_a.001\n## Objective\nTest A"
+        parts = DesignerAgent._split_group_text(text, 3)
+        assert len(parts) == 3
+        assert all(p == text for p in parts)
+
+    def test_single_case(self):
+        """单个用例直接返回"""
+        text = "# Test Case: test_a.001\n## Objective\nTest A"
+        parts = DesignerAgent._split_group_text(text, 1)
+        assert len(parts) == 1
+        assert "Test A" in parts[0]
+

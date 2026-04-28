@@ -89,6 +89,37 @@ class DesignerAgent(BaseAgent):
         self._valid_interfaces: set[str] = set()
 
     @staticmethod
+    def _split_group_text(text_content: str, n_cases: int) -> list[str]:
+        """将组级文本设计拆分为每个用例独立的文本。
+
+        按 '# Test Case:' 分隔符切割。如果切不出 n_cases 段，
+        回退到整段复制（保持旧行为）。
+
+        Returns:
+            长度为 n_cases 的列表，每项是对应用例的文本。
+        """
+        if not text_content or n_cases <= 0:
+            return [text_content] * max(n_cases, 1)
+
+        # 用 '---' + '\n# Test Case:' 组合作为分隔符
+        parts = re.split(r'\n---\s*\n(?=# Test Case:)', text_content)
+        if len(parts) == n_cases:
+            return [p.strip() for p in parts]
+
+        # fallback: 只按 '# Test Case:' 切
+        parts = re.split(r'(?=^# Test Case:)', text_content, flags=re.MULTILINE)
+        parts = [p.strip() for p in parts if p.strip()]
+        if len(parts) == n_cases:
+            return parts
+
+        # 切不出匹配数量 → 整体复制（保持旧行为，但 log 一下）
+        logger.debug(
+            f"[Designer] text split mismatch: {len(parts)} parts vs {n_cases} cases, "
+            f"falling back to full text"
+        )
+        return [text_content] * n_cases
+
+    @staticmethod
     def _resolve_header_hint(
         interface: InterfaceInfo | None = None,
         catalog: InterfaceCatalog | None = None,
@@ -175,13 +206,15 @@ class DesignerAgent(BaseAgent):
 
         # 规范化字段名，对齐 _write_test_files 的输入契约
         ext = "sh" if iface.type == INTERFACE_TYPE_CLI else "c"
-        for tc in supplement_cases:
+        # 将组级文本拆分为每个用例独立的部分
+        per_case_texts = self._split_group_text(text_content, len(supplement_cases))
+        for i, tc in enumerate(supplement_cases):
             tc.setdefault("interface", iface_name)
             tc.setdefault("code_content", "")
             tc.setdefault("code_type", ext)
             tc.setdefault("category", "abn")
             if not tc.get("text_content"):
-                tc["text_content"] = text_content
+                tc["text_content"] = per_case_texts[i]
 
         os.makedirs(output_dir, exist_ok=True)
         self.deploy_libs(output_dir)
@@ -420,9 +453,11 @@ class DesignerAgent(BaseAgent):
                 else:
                     test_cases = code_result.get("test_cases", [])
 
-                for tc in test_cases:
+                # 将组级文本拆分为每个用例独立的部分
+                per_case_texts = self._split_group_text(text_content, len(test_cases))
+                for i, tc in enumerate(test_cases):
                     if not tc.get("text_content"):
-                        tc["text_content"] = text_content
+                        tc["text_content"] = per_case_texts[i]
                     tc["category"] = cat
                     tc["interface"] = group.name
                     tc["iface_type"] = INTERFACE_TYPE_CLI if is_cli else "api"
