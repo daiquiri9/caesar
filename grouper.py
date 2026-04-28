@@ -281,6 +281,105 @@ def group_api_interfaces(
 
 
 # ============================================================
+# 跨工具集成分组 — LLM 辅助
+# ============================================================
+
+def _load_integration_prompt(prompts_dir: str) -> str:
+    path = os.path.join(prompts_dir, "grouper_integration.md")
+    if not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def group_cross_tool_workflows(
+    catalog: InterfaceCatalog,
+    llm,
+    prompts_dir: str,
+) -> list[InterfaceGroup]:
+    """识别跨工具/跨 API 的端到端工作流，生成集成测试组。
+
+    一次 LLM 调用，将所有工具/API 摘要发给 LLM，
+    让它识别需要多个工具协作的场景。
+    """
+    from constants import GROUP_TYPE_INTEGRATION
+
+    prompt_template = _load_integration_prompt(prompts_dir)
+    if not prompt_template:
+        logger.debug("[Grouper] 未找到 grouper_integration.md，跳过集成分组")
+        return []
+
+    if len(catalog.interfaces) < 2:
+        return []
+
+    # 构建接口摘要
+    summaries = []
+    by_name: dict[str, InterfaceInfo] = {}
+    for iface in catalog.interfaces:
+        by_name[iface.name] = iface
+        kind = "CLI tool" if iface.type == INTERFACE_TYPE_CLI else "API function"
+        desc = iface.description or ""
+        opts_hint = ""
+        if iface.options:
+            opt_names = [o.get("flag", "") or o.get("long", "") for o in iface.options]
+            opts_hint = f" (options: {', '.join(opt_names)})"
+        summaries.append(f"- **{iface.name}** [{kind}]: {desc}{opts_hint}")
+
+    interfaces_summary = "\n".join(summaries)
+    user_message = render_template(
+        prompt_template,
+        INTERFACES_SUMMARY=interfaces_summary,
+    )
+
+    messages = [
+        {"role": "system", "content": "You are a senior test architect. Return valid JSON only."},
+        {"role": "user", "content": user_message},
+    ]
+
+    logger.info(f"[Grouper] 跨工具集成分组: {len(catalog.interfaces)} 个接口")
+    try:
+        result = llm.chat_json(messages)
+    except Exception as e:
+        logger.warning(f"[Grouper] 集成分组 LLM 调用失败: {e}")
+        return []
+
+    if not result:
+        return []
+
+    raw_workflows = result.get("workflows", []) if isinstance(result, dict) else result
+    groups: list[InterfaceGroup] = []
+
+    for wf in raw_workflows:
+        if not isinstance(wf, dict):
+            continue
+        name = wf.get("name", "integration")
+        tools = wf.get("tools", [])
+        desc = wf.get("description", "")
+        workflow_steps = wf.get("workflow_steps", "")
+
+        # 匹配工具名到实际接口
+        ifaces = [by_name[t] for t in tools if t in by_name]
+        if len(ifaces) < 2:
+            logger.debug(f"[Grouper] 跳过集成组 {name}: 匹配到的接口不足 2 个")
+            continue
+
+        groups.append(InterfaceGroup(
+            name=f"integration_{name}",
+            interfaces=ifaces,
+            group_type=GROUP_TYPE_INTEGRATION,
+            description=desc,
+            lifecycle=workflow_steps,
+        ))
+
+    if groups:
+        logger.info(
+            f"[Grouper] 跨工具集成: {len(groups)} 个工作流 — "
+            + ", ".join(f"{g.name}({len(g.interfaces)})" for g in groups)
+        )
+    return groups
+
+
+# ============================================================
 # 统一入口
 # ============================================================
 
@@ -292,7 +391,8 @@ def group_interfaces(
     """对整个项目的接口进行分组
 
     CLI 接口用 LLM 按选项分组；
-    API 接口用确定性规则按命名模式分组。
+    API 接口用确定性规则按命名模式分组；
+    最后用 LLM 识别跨工具/跨 API 的集成测试场景。
     """
     cli_ifaces = [i for i in catalog.interfaces if i.type == INTERFACE_TYPE_CLI]
     api_ifaces = [i for i in catalog.interfaces if i.type != INTERFACE_TYPE_CLI]
@@ -307,5 +407,10 @@ def group_interfaces(
     if api_ifaces:
         groups.extend(group_api_interfaces(api_ifaces))
 
+    # 跨工具集成分组
+    integration_groups = group_cross_tool_workflows(catalog, llm, prompts_dir)
+    groups.extend(integration_groups)
+
     logger.info(f"[Grouper] 总计 {len(groups)} 个分组")
     return groups
+

@@ -31,6 +31,7 @@ INTERFACE_TYPE_CLI = "cli"
 # 分组类型
 GROUP_TYPE_CLI_OPTIONS = "cli_options"
 GROUP_TYPE_API_LIFECYCLE = "api_lifecycle"
+GROUP_TYPE_INTEGRATION = "integration"
 
 # 容器内 C 测试崩溃诊断环境变量
 # LIBC_FATAL_STDERR_=1: glibc 自检错误(double-free/stack-smash)输出到 stderr

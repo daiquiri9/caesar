@@ -91,3 +91,91 @@ class TestMixedGrouping:
         assert len(groups) == 2
         group_names = {g.interfaces[0].name for g in groups if len(g.interfaces) == 1}
         assert "other_func" in group_names
+
+
+# ============================================================
+# 跨工具集成分组
+# ============================================================
+
+class TestCrossToolWorkflows:
+    """group_cross_tool_workflows: 跨工具集成测试组"""
+
+    def test_basic_integration(self, tmp_path):
+        """LLM 返回的工作流应匹配为集成组"""
+        from unittest.mock import MagicMock
+        from grouper import group_cross_tool_workflows
+        from models import InterfaceCatalog
+
+        # 创建 prompt 文件
+        prompt_path = tmp_path / "grouper_integration.md"
+        prompt_path.write_text("{{INTERFACES_SUMMARY}}")
+
+        # 构建 catalog
+        iface_a = InterfaceInfo(name="setfattr", type="cli", description="Set xattr")
+        iface_b = InterfaceInfo(name="getfattr", type="cli", description="Get xattr")
+        catalog = InterfaceCatalog(project="attr", interfaces=[iface_a, iface_b])
+
+        # Mock LLM
+        llm = MagicMock()
+        llm.chat_json.return_value = {
+            "workflows": [{
+                "name": "set_get_roundtrip",
+                "tools": ["setfattr", "getfattr"],
+                "description": "Set then get to verify",
+                "workflow_steps": "setfattr → getfattr → verify",
+            }]
+        }
+
+        groups = group_cross_tool_workflows(catalog, llm, str(tmp_path))
+        assert len(groups) == 1
+        assert groups[0].name == "integration_set_get_roundtrip"
+        assert groups[0].group_type == "integration"
+        assert len(groups[0].interfaces) == 2
+
+    def test_skip_unmatched_tools(self, tmp_path):
+        """LLM 返回的工具名不存在时应跳过该组"""
+        from unittest.mock import MagicMock
+        from grouper import group_cross_tool_workflows
+        from models import InterfaceCatalog
+
+        prompt_path = tmp_path / "grouper_integration.md"
+        prompt_path.write_text("{{INTERFACES_SUMMARY}}")
+
+        iface_a = InterfaceInfo(name="setfattr", type="cli", description="Set xattr")
+        catalog = InterfaceCatalog(project="attr", interfaces=[iface_a])
+
+        llm = MagicMock()
+        llm.chat_json.return_value = {
+            "workflows": [{
+                "name": "bad_workflow",
+                "tools": ["setfattr", "nonexistent"],
+                "description": "Should be skipped",
+            }]
+        }
+
+        groups = group_cross_tool_workflows(catalog, llm, str(tmp_path))
+        assert len(groups) == 0
+
+    def test_no_prompt_returns_empty(self, tmp_path):
+        """无 prompt 文件时返回空"""
+        from unittest.mock import MagicMock
+        from grouper import group_cross_tool_workflows
+        from models import InterfaceCatalog
+
+        catalog = InterfaceCatalog(project="test", interfaces=[])
+        groups = group_cross_tool_workflows(catalog, MagicMock(), str(tmp_path))
+        assert groups == []
+
+    def test_load_integration_prompt(self, tmp_path):
+        """_load_integration_prompt: 存在时加载，不存在时空"""
+        from grouper import _load_integration_prompt
+
+        # 不存在时返回空
+        assert _load_integration_prompt(str(tmp_path)) == ""
+
+        # 存在时返回内容
+        p = tmp_path / "grouper_integration.md"
+        p.write_text("hello {{VAR}}")
+        assert _load_integration_prompt(str(tmp_path)) == "hello {{VAR}}"
+
+
