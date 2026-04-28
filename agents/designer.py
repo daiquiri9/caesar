@@ -888,6 +888,10 @@ Return JSON:
                     self._valid_interfaces.add(sanitize_name(orig_iface))
                 if orig_cat:
                     tc["category"] = orig_cat
+                # 模块 D: iface_type 从 code_type 推导（修复路径也需要，避免丢失前缀）
+                if "code_type" not in tc:
+                    tc["code_type"] = "sh" if filename.endswith(".sh") else "c"
+                tc["iface_type"] = INTERFACE_TYPE_CLI if tc["code_type"] == "sh" else "api"
             written = self._write_test_files(test_cases, output_dir)
             with all_written_lock:
                 all_written.extend(written)
