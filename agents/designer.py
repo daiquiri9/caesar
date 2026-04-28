@@ -436,6 +436,14 @@ class DesignerAgent(BaseAgent):
                 else:
                     test_cases = code_result.get("test_cases", [])
 
+                # 1:1 约束：每个文本设计只对应 1 个代码文件
+                if len(test_cases) > 1:
+                    logger.warning(
+                        f"[Designer] {group.name}/{cat}: LLM 返回 "
+                        f"{len(test_cases)} 个 test_case，只保留第 1 个"
+                    )
+                    test_cases = test_cases[:1]
+
                 # 模块 B: 拆分组级文本为逐用例
                 per_case_texts = self._split_group_text(text_content, len(test_cases))
                 for i, tc in enumerate(test_cases):
@@ -666,6 +674,8 @@ class DesignerAgent(BaseAgent):
             cmd = interface.command or interface.name
             system_prompt = system_prompt.replace("{{COMMAND}}", cmd)
         user_message += f"""
+**重要**: 上面的测试设计方案视为一个整体，请生成且仅生成 **1 个** test_case，将所有测试步骤合并到同一个代码文件中。
+
 请返回 JSON:
 ```json
 {{
@@ -676,7 +686,7 @@ class DesignerAgent(BaseAgent):
       "interface": "{iface_name}",
       "description": "{cat_desc.get(category, category)}",
       "code_type": "{code_type_hint}",
-      "code_content": "完整的可执行代码"
+      "code_content": "完整的可执行代码（覆盖设计方案的所有测试步骤）"
     }}
   ]
 }}
