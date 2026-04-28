@@ -682,7 +682,7 @@ class DesignerAgent(BaseAgent):
             cmd = interface.command or interface.name
             system_prompt = system_prompt.replace("{{COMMAND}}", cmd)
         user_message += f"""
-请返回 JSON:
+请返回 JSON（**只返回一个用例**，将所有测试点放在一个 code_content 中）:
 ```json
 {{
   "test_cases": [
@@ -692,7 +692,7 @@ class DesignerAgent(BaseAgent):
       "interface": "{iface_name}",
       "description": "{cat_desc.get(category, category)}",
       "code_type": "{code_type_hint}",
-      "code_content": "完整的可执行代码"
+      "code_content": "一个完整的综合测试脚本/程序，覆盖设计方案中的所有测试点"
     }}
   ]
 }}
