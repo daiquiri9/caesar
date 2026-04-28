@@ -170,7 +170,12 @@ _SYSTEM_HEADER_BASENAMES = {
     "stdint.h", "stddef.h", "stdbool.h", "limits.h", "assert.h", "ctype.h",
     "sys/stat.h", "sys/types.h", "sys/wait.h", "sys/mman.h", "sys/xattr.h",
     "sys/socket.h", "sys/un.h", "sys/ioctl.h", "sys/time.h", "sys/select.h",
-    "linux/xattr.h", "arpa/inet.h", "netinet/in.h", "net/if.h",
+    "sys/capability.h", "sys/prctl.h", "sys/resource.h", "sys/utsname.h",
+    "sys/file.h", "sys/mount.h", "sys/statvfs.h", "sys/sendfile.h",
+    "linux/xattr.h", "linux/capability.h", "linux/limits.h",
+    "arpa/inet.h", "netinet/in.h", "net/if.h",
+    "grp.h", "pwd.h", "syslog.h", "termios.h", "glob.h", "regex.h",
+    "dlfcn.h", "getopt.h", "libgen.h", "fnmatch.h", "wordexp.h",
 }
 
 

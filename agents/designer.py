@@ -106,7 +106,9 @@ class DesignerAgent(BaseAgent):
             for iface in catalog.interfaces:
                 if iface.type == INTERFACE_TYPE_API and getattr(iface, "file", ""):
                     safe = sanitize_name(iface.name)
-                    if f"test_{safe}_" in filename:
+                    if (filename.startswith(f"test_{safe}_")
+                            or filename.startswith(f"test_cli_{safe}_")
+                            or filename.startswith(f"test_api_{safe}_")):
                         return f"\n本接口实际声明于源文件的 `{iface.file}` 中，请务必 #include 对应的系统或项目头文件。"
         return ""
 
@@ -776,17 +778,26 @@ class DesignerAgent(BaseAgent):
                 logger.info(f"[Designer] 注入 {len(api_knowledge)} 条已知问题到修复 prompt")
 
         # 注入 CLI --help 文本（防止修复阶段幻觉不存在的 flag）
+        # 分组文件名 (test_cli_setfattr_core_ops_...) 无法精确匹配单个接口，
+        # 所以用 sanitize_name 子串匹配，收集组内所有接口的 usage
         usage_block = ""
         if iface_name and catalog:
-            iface = next(
-                (i for i in catalog.interfaces if i.name == iface_name), None
-            )
-            if iface and getattr(iface, "usage", ""):
-                cmd = iface.name
+            safe_iface = sanitize_name(iface_name)
+            usage_parts = []
+            for iface in catalog.interfaces:
+                if not getattr(iface, "usage", ""):
+                    continue
+                safe = sanitize_name(iface.name)
+                # 精确匹配 或 组名包含接口名
+                if safe == safe_iface or safe in safe_iface:
+                    usage_parts.append(
+                        f"### `{iface.name} --help`\n```\n{iface.usage}\n```"
+                    )
+            if usage_parts:
                 usage_block = (
-                    f"\n## CLI Help Output (from `{cmd} --help`)\n"
-                    f"```\n{iface.usage}\n```\n"
-                    f"**ONLY use flags listed above. Using unlisted flags "
+                    f"\n## CLI Help Output\n"
+                    + "\n".join(usage_parts)
+                    + "\n**ONLY use flags listed above. Using unlisted flags "
                     f"will cause test failure.**\n"
                 )
 

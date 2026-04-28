@@ -24,6 +24,38 @@ _CALL_CONTEXT_LINES = 12
 _MAX_IMPL_LINES = 60
 
 
+# ============================================================
+# 项目 .c 文件缓存（避免 _find_call_examples 和 _grep_include_directive 重复 os.walk）
+# ============================================================
+
+_c_file_cache: dict[str, list[tuple[str, str, list[str]]]] = {}
+# key: project_path, value: [(rel_path, abs_path, lines), ...]
+
+
+def _get_c_files(project_path: str) -> list[tuple[str, str, list[str]]]:
+    """返回项目所有 .c 文件的 (rel_path, abs_path, lines) 列表，带缓存"""
+    if project_path in _c_file_cache:
+        return _c_file_cache[project_path]
+
+    result = []
+    for root, dirs, filenames in os.walk(project_path):
+        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
+        for fname in filenames:
+            if not fname.endswith(".c"):
+                continue
+            filepath = os.path.join(root, fname)
+            try:
+                with open(filepath, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()
+            except OSError:
+                continue
+            rel = os.path.relpath(filepath, project_path)
+            result.append((rel, filepath, lines))
+
+    _c_file_cache[project_path] = result
+    return result
+
+
 def build_interface_context(
     func_name: str,
     structural: dict,
@@ -118,7 +150,13 @@ def _extract_function_body(filepath: str, start_line: int) -> str:
         line = lines[i]
         result_lines.append(line)
 
-        for ch in line:
+        # 跳过字符串常量和注释中的花括号
+        stripped = re.sub(r'"(?:[^"\\\\]|\\.)*"', '', line)   # 去除字符串
+        stripped = re.sub(r"'(?:[^'\\\\]|\\.)*'", '', stripped)  # 去除字符常量
+        stripped = re.sub(r'/\*.*?\*/', '', stripped)          # 去除行内注释
+        stripped = re.sub(r'//.*$', '', stripped)              # 去除行尾注释
+
+        for ch in stripped:
             if ch == '{':
                 brace_depth += 1
                 found_open = True
@@ -145,41 +183,27 @@ def _find_call_examples(func_name: str, project_path: str) -> list[str]:
     pattern = re.compile(rf"\b{re.escape(func_name)}\s*\(")
     examples = []
 
-    for root, dirs, filenames in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
-        for fname in filenames:
-            if not fname.endswith(".c"):
-                continue
-            filepath = os.path.join(root, fname)
-            try:
-                with open(filepath, encoding="utf-8", errors="replace") as fh:
-                    lines = fh.readlines()
-            except OSError:
-                continue
+    for rel_path, _abs_path, lines in _get_c_files(project_path):
+        for line_no, line in enumerate(lines):
+            if pattern.search(line):
+                # 跳过函数定义本身（行首是返回类型）
+                stripped = line.lstrip()
+                if stripped.startswith(("static ", "extern ")) or (
+                    "{" in line and "=" not in line and ";" not in line
+                ):
+                    if "=" not in stripped and ";" not in stripped:
+                        continue
 
-            for line_no, line in enumerate(lines):
-                if pattern.search(line):
-                    # 跳过函数定义本身（行首是返回类型）
-                    stripped = line.lstrip()
-                    if stripped.startswith(("static ", "extern ")) or (
-                        "{" in line and "=" not in line and ";" not in line
-                    ):
-                        # 可能是定义行，但也可能是 if(...){func(), 做宽松判断
-                        # 如果这一行就是签名行（没有赋值也没有分号），跳过
-                        if "=" not in stripped and ";" not in stripped:
-                            continue
+                # 提取上下文
+                start = max(0, line_no - _CALL_CONTEXT_LINES)
+                end = min(len(lines), line_no + _CALL_CONTEXT_LINES + 1)
+                snippet = "".join(lines[start:end]).rstrip()
 
-                    # 提取上下文
-                    start = max(0, line_no - _CALL_CONTEXT_LINES)
-                    end = min(len(lines), line_no + _CALL_CONTEXT_LINES + 1)
-                    snippet = "".join(lines[start:end]).rstrip()
+                header = f"// {rel_path}:{line_no + 1}"
+                examples.append(f"{header}\n{snippet}")
 
-                    rel_path = os.path.relpath(filepath, project_path)
-                    header = f"// {rel_path}:{line_no + 1}"
-                    examples.append(f"{header}\n{snippet}")
-
-                    if len(examples) >= _MAX_CALL_EXAMPLES:
-                        return examples
+                if len(examples) >= _MAX_CALL_EXAMPLES:
+                    return examples
 
     return examples
 
@@ -404,33 +428,16 @@ def _find_header_include(
 
 
 def _grep_include_directive(header_basename: str, project_path: str) -> str:
-    """在项目源码中搜索 #include 行，提取头文件的实际写法
-
-    扫描 .c 文件的 #include 行，匹配包含 header_basename 的行，
-    返回匹配到的完整 #include 指令。
-
-    例如 header_basename='attributes.h', 在源码中找到:
-      #include <attr/attributes.h>
-    → 返回 '#include <attr/attributes.h>'
-    """
-    import re
-    # 匹配 #include <...basename> 或 #include "...basename"
+    """在项目源码中搜索 #include 行，提取头文件的实际写法"""
     pattern = re.compile(
-        rf'^\s*#\s*include\s+([<"].*{re.escape(header_basename)}[>"])\s*$'
+        rf'^\s*#\s*include\s+[<"].*{re.escape(header_basename)}[>"]\s*$'
     )
 
-    for root, dirs, files in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d not in SOURCE_EXCLUDE_DIRS]
-        for fname in files:
-            if not fname.endswith('.c'):
-                continue
-            fpath = os.path.join(root, fname)
-            try:
-                with open(fpath, encoding='utf-8', errors='replace') as f:
-                    for line in f:
-                        m = pattern.match(line)
-                        if m:
-                            return f'#include {m.group(1)}'
-            except OSError:
-                continue
+    for _rel, _abs, lines in _get_c_files(project_path):
+        for line in lines:
+            m = pattern.match(line)
+            if m:
+                inc_match = re.search(r'([<"].*' + re.escape(header_basename) + r'[>"])', line)
+                if inc_match:
+                    return f'#include {inc_match.group(1)}'
     return ""

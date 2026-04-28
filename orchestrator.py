@@ -245,9 +245,10 @@ class Orchestrator:
             )
 
         # 不应到达这里，但作为安全兜底
+        logger.warning("主循环意外退出（未通过正常路径返回），标记为未通过")
         return self._finalize(
             catalog, completed_groups, all_test_files, run_result, structural,
-            passed=True, groups=groups,
+            passed=False, groups=groups,
         )
 
     # ------------------------------------------------------------------

@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 # 文件名
 KNOWLEDGE_FILE = "knowledge.json"
 
+# 知识库最大条目数（防止无限膨胀导致 prompt 过长）
+MAX_KNOWLEDGE_ENTRIES = 200
+
 # 已知问题模式分类
 PATTERN_NULL_CRASH = "null_crash"
 PATTERN_RESOURCE_LEAK = "resource_leak"
@@ -273,4 +276,16 @@ def merge_knowledge(
             generic_key = ("", generic.get("pattern", ""))
             index[generic_key] = generic
 
-    return list(index.values())
+    result = list(index.values())
+
+    # 条目上限: 防止知识库无限膨胀导致 prompt 过长
+    if len(result) > MAX_KNOWLEDGE_ENTRIES:
+        logger.warning(
+            f"[Knowledge] 条目数 {len(result)} 超过上限 {MAX_KNOWLEDGE_ENTRIES}，"
+            f"淘汰最旧的条目"
+        )
+        # 按 round 降序排列，保留最新的
+        result.sort(key=lambda e: e.get("round", 0), reverse=True)
+        result = result[:MAX_KNOWLEDGE_ENTRIES]
+
+    return result
