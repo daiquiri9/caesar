@@ -30,7 +30,7 @@ GAPS=()
 WARNINGS=()
 
 # ── 1. 识别改动的 Python 模块 ──
-echo -e "${YELLOW}[1/4] 识别改动文件...${NC}"
+echo -e "${YELLOW}[1/5] 识别改动文件...${NC}"
 
 # 获取已暂存 + 未暂存修改的 .py 文件（排除 tests/ 和 tmp/）
 CHANGED_PY=$(git diff --name-only "$BASE_REF" -- '*.py' \
@@ -63,7 +63,7 @@ done
 echo ""
 
 # ── 2. 检查测试文件存在性 ──
-echo -e "${YELLOW}[2/4] 检查测试覆盖映射...${NC}"
+echo -e "${YELLOW}[2/5] 检查测试覆盖映射...${NC}"
 
 while IFS= read -r src_file; do
     [ -z "$src_file" ] && continue
@@ -90,7 +90,7 @@ done <<< "$CHANGED_PY"
 echo ""
 
 # ── 3. 检查改动函数的测试引用 ──
-echo -e "${YELLOW}[3/4] 检查改动函数的测试引用...${NC}"
+echo -e "${YELLOW}[3/5] 检查改动函数的测试引用...${NC}"
 
 while IFS= read -r src_file; do
     [ -z "$src_file" ] && continue
@@ -144,8 +144,31 @@ while IFS= read -r src_file; do
 done <<< "$CHANGED_PY"
 echo ""
 
-# ── 4. 运行测试 ──
-echo -e "${YELLOW}[4/4] 运行测试套件...${NC}"
+# ── 4. §11 截断检测 ──
+echo -e "${YELLOW}[4/5] §11 截断检测 (禁止对 LLM 内容做截断)...${NC}"
+
+# 在改动的 diff 中扫描截断模式
+# 匹配 [:数字] 但排除日志行 (logger./print(/echo)
+TRUNC_HITS=$(git diff "$BASE_REF" -- '*.py' \
+    | grep -n '^+' \
+    | grep -v '^+++ ' \
+    | grep -E '\[:([0-9]+)\]|截断|_MAX_.*LINES' \
+    | grep -viE 'logger\.|logging\.|print\(|# 日志|# log|format_report|__repr__|__str__' \
+    || true)
+
+if [ -n "$TRUNC_HITS" ]; then
+    echo -e "  ${RED}⚠ 发现疑似 §11 截断:${NC}"
+    echo "$TRUNC_HITS" | head -20 | while IFS= read -r line; do
+        echo -e "    ${RED}${line}${NC}"
+    done
+    WARNINGS+=("§11_TRUNCATION: diff 中存在疑似截断模式，请确认是否为日志输出")
+else
+    echo -e "  ${GREEN}✓ 未发现 §11 截断${NC}"
+fi
+echo ""
+
+# ── 5. 运行测试 ──
+echo -e "${YELLOW}[5/5] 运行测试套件...${NC}"
 
 if .venv/bin/python -m pytest tests/ -q --tb=short 2>&1; then
     echo -e "  ${GREEN}✓ 全部通过${NC}"
@@ -167,6 +190,13 @@ if [ ${#GAPS[@]} -gt 0 ]; then
         echo -e "  ${RED}•${NC} $gap"
     done
     EXIT_CODE=1
+fi
+
+if [ ${#WARNINGS[@]} -gt 0 ]; then
+    echo -e "${YELLOW}⚠ ${#WARNINGS[@]} 个警告:${NC}"
+    for w in "${WARNINGS[@]}"; do
+        echo -e "  ${YELLOW}•${NC} $w"
+    done
 fi
 
 if [ "$TEST_OK" = false ]; then
