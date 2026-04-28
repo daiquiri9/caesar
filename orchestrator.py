@@ -337,7 +337,10 @@ class Orchestrator:
             ]
 
             if group_feedback:
-                logger.info(f"  → 包含 {len(group_feedback)} 条错误反馈，进入修复模式")
+                logger.info(
+                    f"  → 包含 {len(group_feedback)} 条错误反馈"
+                    f"（来自上轮 Runner 失败），进入修复模式"
+                )
                 self._fix_and_merge(
                     catalog, structural, group_feedback, all_test_files,
                 )
@@ -722,6 +725,8 @@ class Orchestrator:
         fixed = auto_fix_test_dir(self.output_dir, self._project_headers)
         if fixed:
             logger.info(f"[AutoFix] 修正 {len(fixed)} 个文件: {', '.join(fixed)}")
+        else:
+            logger.debug("[AutoFix] 无匹配规则，跳过")
         return len(fix_files)
 
     def _accumulate_knowledge(
